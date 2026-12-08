@@ -110,7 +110,8 @@ CamImg（本项目）
 
 1. [ ] 附上 `LICENSE`、`NOTICE.md`、`assets/legal/LICENSE-SPEKTRAFILM.txt`、
        `assets/legal/CHANGELOG.txt`（应用内「我的 → 开源许可」也有同一份）
-2. [ ] 给出完整对应源代码的获取方式（仓库地址或随包源码），且**能真的拉到**
+2. [ ] 给出完整对应源代码的获取方式（仓库地址或随包源码），且**能真的拉到**、
+       且**对方真能访问**——私有/未公开的仓库不算
 3. [ ] 不改包内 `NOTICE.md` 与那 28 个 profile 的署名；改了数据就更新
        `assets/legal/CHANGELOG.txt`
 4. [ ] 改了引擎（换 `.so`、改着色器、改包装头）就在 `docs/source-disclosure.md`

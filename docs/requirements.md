@@ -9233,3 +9233,64 @@ README / subreddit / 去掉 GUI 的 preview 分辨率上限。逐条对照与四
   Let's Encrypt 新的 `ISRG Root YE`（repo.maven.apache.org 用），而 `KeychainStore` 又缺
   Google 重定向那一段 —— 两头都失败、报 `PKIX path building failed`。解法是把系统根证书
   导出来合并进一份自建信任库，用 `JAVA_TOOL_OPTIONS` 指过去（命令见 README「构建」）。
+
+---
+
+## 第 N 轮（2026-12-08）：仓库初始化（git 与远端）
+
+### 诉求
+
+「这是我为这个项目建的 github 地址，你帮我初始化好版本并调，写好日志」
+——给出 <https://github.com/yhqvod/CamImg>，要把这个 2.3 GB 的本地工程纳入版本控制、
+接上远端、并有一份像样的改动记录。
+
+### 三个先量后决的问题
+
+**1. 哪些进仓库。** 本地 2.3 GB 里，能重建的占绝大多数：`app/build` 1.3 GB（Flutter 构建物）、
+`refs/spektra/build` 165 MB（引擎交叉编译中间件）、`dist/`（每版 135 MB 的 APK，超过 GitHub
+单文件 100 MB 上限）。这些一律不进。剩下的核心是：应用源码与资源（约 40 MB）、引擎源码
+（`refs/spektra/main/engine/src` 432 个文件）、Android 适配层、文档与合规文件。
+最终 **1152 个文件 / 105 MB**，打包后 65 MB。
+
+**2. 引擎源码必须进。** GPL-3.0 §6 要求分发二进制时给出完整对应源代码，所以
+`refs/spektra/main/engine/src` 不能只写个地址了事。但 git 不允许把「含 `.git` 的目录」
+当普通文件提交（会变成 gitlink，内容根本不在仓库里）。办法是把两个上游克隆的 `.git`
+挪到 `refs/.upstream-git/`（90 MB，不进 git），原树就变回普通文件；比对改动仍然可以：
+`git --git-dir=refs/.upstream-git/spektra-main.git --work-tree=refs/spektra/main status`。
+引擎的 `resources/`、`resources_product/`（34 MB 数据）不重复提交——同样的字节已经以
+`app/assets/spektra/` 进包，上游也随时能取。
+
+**3. 干净克隆也要能验收。** `verify_spektrafilm.py` 与 `license_check.py` 原先依赖 88 MB 的
+上游完整克隆。新增 `refs/spektrafilm-snapshot/`（28 个上游 profile + 许可原文，5.6 MB，
+随仓库提交），两个脚本改成「有完整克隆用它，没有就用快照」，并在输出里写明用的是哪个。
+只有 `spektrafilm_audit.py`（要读提交历史）必须用完整克隆，改用 `scripts/fetch_upstream.sh` 拉。
+
+### 顺手发现的一处合规失实（重要）
+
+`docs/source-disclosure.md` 与 `NOTICE.md` 都写着「引擎源码零改动、与上游逐字节一致」，
+实际 `git status` 显示 `engine/src/gpu/vulkan_gpu.cpp` 被改过——就是 v1.3.59 为 Adreno
+放开数学探针的那次修改。文档与事实相反，正是 GPL §5 最忌讳的那种漂移。两处已按事实重写
+（改了什么、为什么、像素有没有变、怎么验的），并给 `license_check.py` 加了第 8 项：
+引擎源码有未记录的改动就报红（验过会红）。
+
+### 改动
+
+- `.gitignore`：只排除「能重建的」与「带本机信息的」，每一条都写了理由。
+- `CHANGELOG.md`：1.0.1 → 1.3.65 逐版一行，细节仍回指 `docs/requirements.md`。
+- `refs/spektrafilm-snapshot/`（含自己的 README）、`scripts/fetch_upstream.sh`。
+- `license_check.py`：新增上游快照回落 + 引擎漂移检查（第 8 项）。
+- `README.md`：目录树、获取源码一节、`refs/.upstream-git/` 的说明。
+- `NOTICE.md`：§1 按事实改写「本项目的改动」；§4 与来源链改用本机可核验的 commit
+  （引擎 `360db89`、安卓移植存档 `2ed4eb5`，并注明早前引用的 `445e314` 是同一仓库更早提交）；
+  再分发清单加一句「私有仓库不算给出源码」。
+
+### 验收
+
+- `git init -b main` → 首个提交 `961bd79` → 推送 `origin/main` 成功 → 标签 `v1.3.65`。
+  **从远端浅克隆核对**：1152 个文件、引擎源码在、快照 28 个都在。
+- `python3 scripts/license_check.py` → **通过**（上一轮唯一一行红是源码地址占位符，已换成真实地址）。
+- `python3 scripts/verify_spektrafilm.py` → 28/130、问题 0；把上游完整克隆移走后再跑，
+  输出「上游数据来源：refs/spektrafilm-snapshot」，结论相同（已验）。
+- `flutter test` **1308 全绿**；`analyze` 无新增问题。
+- 待办（需要用户定）：**仓库目前是 private**。私有仓库不满足 GPL §6 的「能拿到源码」，
+  分发 APK 之前必须公开，或改成随包附源码归档。

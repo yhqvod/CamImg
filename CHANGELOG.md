@@ -11,9 +11,10 @@
 
 ## 未发版（2026-12-08）：仓库初始化 + 合规收口
 
-- **首次纳入 git**：仓库 <https://github.com/yhqvod/CamImg>，分支 `main`；
-  `.gitignore` 只排除能重建的（`app/build` 1.3 GB、`refs/spektra/build`、`dist/`、
-  上游完整克隆、嵌套 `.git`）与带本机信息的（`.workbuddy/`）。跟踪 1151 个文件、约 105 MB。
+- **首次纳入 git**：仓库 <https://github.com/yhqvod/CamImg>，分支 `main`，首个提交 `961bd79`，
+  打了标签 `v1.3.65`。`.gitignore` 只排除能重建的（`app/build` 1.3 GB、`refs/spektra/build`、
+  `dist/`、上游完整克隆、嵌套 `.git`）与带本机信息的（`.workbuddy/`）。
+  跟踪 1152 个文件、约 105 MB（打包后 65 MB）。
 - **合规**：源码地址从占位符换成真实地址，`scripts/license_check.py` 首次转绿。
   补的五个硬伤见下一条。
 - **发现并修正一处披露失实**：`docs/source-disclosure.md` 与 `NOTICE.md` 原先都写
