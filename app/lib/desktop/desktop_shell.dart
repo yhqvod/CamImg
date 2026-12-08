@@ -337,7 +337,11 @@ class _DesktopShellState extends State<DesktopShell> {
       0 => const GalleryPage(),
       1 => _photo == null
           ? _empty(t, '从左侧照片栏选一张，或点「导入照片」')
-          : EditPage(photo: _photo!, onBack: () => setState(() => _tab = 0)),
+          : EditPage(
+              photo: _photo!,
+              onBack: () => setState(() => _tab = 0),
+              desktopPanelSide: true,
+            ),
       2 => _filmSource == null
           ? _empty(t, '在照片栏长按一张，进入胶片显影')
           : FilmPage(

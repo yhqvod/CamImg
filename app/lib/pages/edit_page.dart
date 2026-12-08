@@ -88,7 +88,22 @@ class EditPage extends StatefulWidget {
   /// 传了就回调它（切回图库），手机端不传仍走原来的 Navigator.pop。
   final VoidCallback? onBack;
 
-  const EditPage({super.key, required this.photo, this.onBack});
+  /// 桌面端用 Lightroom 式布局：参数面板挂在右侧竖栏，预览区吃满整个高度。
+  ///
+  /// 手机端不传（false），仍是「预览在上、面板在下」的竖屏布局——那一套
+  /// 面板按可用高度 6/10 撑开，放进桌面宽窗口会把预览压到三百多像素，
+  /// 竖版照片尤其小。这里只换位置，面板内容、模块栏、交互全部复用。
+  final bool desktopPanelSide;
+
+  /// 桌面右侧参数栏宽度（Lightroom 式）。手机端用不到。
+  static const double desktopPanelWidth = 330;
+
+  const EditPage({
+    super.key,
+    required this.photo,
+    this.onBack,
+    this.desktopPanelSide = false,
+  });
 
   @override
   State<EditPage> createState() => _EditPageState();
@@ -2037,11 +2052,28 @@ class _EditPageState extends State<EditPage> {
                 final panelH = _portraitMode
                     ? _portraitPanelHeight(constraints.maxHeight)
                     : _panelHeightFor(constraints.maxHeight);
+                final side = widget.desktopPanelSide;
                 return Column(
                   children: [
                     _buildTopBar(),
-                    Expanded(child: _buildPreview()),
-                    if (_panelExpanded) _buildPanel(panelH),
+                    Expanded(
+                      key: const ValueKey('camimg.previewSlot'),
+                      child: side
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: _buildPreview()),
+                                if (_panelExpanded)
+                                  SizedBox(
+                                    width: EditPage.desktopPanelWidth,
+                                    child: _buildPanel(panelH, side: true),
+                                  ),
+                              ],
+                            )
+                          : _buildPreview(),
+                    ),
+                    // 手机端面板钉在预览下方；桌面端它搬去了右侧，别再画一份。
+                    if (_panelExpanded && !side) _buildPanel(panelH),
                     _buildToolBar(),
                   ],
                 );
@@ -2694,7 +2726,7 @@ class _EditPageState extends State<EditPage> {
     return want.clamp(150.0, _panelHeightFor(contentHeight));
   }
 
-  Widget _buildPanel(double height) {
+  Widget _buildPanel(double height, {bool side = false}) {
     final t = appTheme;
     return Container(
       // 稳定 key：收起/展开时这一格会从 Column 里消失，不带 key 的话
@@ -2703,16 +2735,20 @@ class _EditPageState extends State<EditPage> {
       //
       // 高度由 [_panelHeightFor] 统一给出：所有模块一致，切模块预览区不跳。
       key: const ValueKey('camimg.adjustPanel'),
-      height: height,
+      height: side ? null : height,
+      width: side ? EditPage.desktopPanelWidth : null,
       decoration: BoxDecoration(
         color: t.glass ? t.surface.withValues(alpha: 0.82) : t.surface,
-        border: t.hardEdges
-            ? Border.all(color: t.border, width: 0.8)
-            : Border(top: BorderSide(color: t.line, width: 0.6)),
-        borderRadius: t.radius > 8
+        // 桌面侧栏贴右边，分隔线画在左侧；手机端仍是底边分隔 + 顶部圆角。
+        border: side
+            ? Border(left: BorderSide(color: t.line, width: 0.6))
+            : (t.hardEdges
+                ? Border.all(color: t.border, width: 0.8)
+                : Border(top: BorderSide(color: t.line, width: 0.6))),
+        borderRadius: !side && t.radius > 8
             ? BorderRadius.vertical(top: Radius.circular(t.radius))
             : null,
-        boxShadow: t.layout == AppLayout.soft
+        boxShadow: !side && t.layout == AppLayout.soft
             ? [BoxShadow(color: t.text.withValues(alpha: 0.08), blurRadius: 14)]
             : null,
       ),
