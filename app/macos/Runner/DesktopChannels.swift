@@ -13,7 +13,26 @@ enum DesktopChannels {
   static let sftp = "com.camimg.camimg/sftp"
   static let perception = "com.camimg.camimg/perception"
 
+  /// 诊断日志：桌面通道以前「静默失败」，出问题时无法区分是没注册、
+  /// Dart 没调、还是 NSOpenPanel 被系统拒绝。统一写到固定文件，便于复现。
+  /// 沙箱下 /tmp 会被重定位到容器，直接用容器内的 Application Support。
+  private static let logURL: URL = {
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    return base.appendingPathComponent("camimg-desktop-channels.log")
+  }()
+  static func log(_ message: String) {
+    let line = "\(Date().timeIntervalSince1970) \(message)\n"
+    NSLog("[CamImg] %@", message)
+    if let h = FileHandle(forWritingAtPath: logURL.path) {
+      h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile()
+    } else {
+      try? line.write(to: logURL, atomically: true, encoding: .utf8)
+    }
+  }
+
   static func register(controller: FlutterViewController) {
+    log("REGISTER messenger=\(controller.engine.binaryMessenger)")
     let messenger = controller.engine.binaryMessenger
     let files = FlutterMethodChannel(name: Self.files, binaryMessenger: messenger)
     let gallery = FlutterMethodChannel(name: Self.gallery, binaryMessenger: messenger)
@@ -21,10 +40,14 @@ enum DesktopChannels {
     let perception = FlutterMethodChannel(name: Self.perception, binaryMessenger: messenger)
 
     files.setMethodCallHandler { call, result in
+      log("FILES call=\(call.method)")
       switch call.method {
-      case "importPhotos": result(importPhotos(call.arguments)); 
-      case "pickFile": result(pickFile());
-      case "saveFile": result(saveFile(call.arguments));
+      // NSOpenPanel.runModal() 会阻塞调用线程。MethodChannel handler 在 Flutter
+      // 平台线程上跑，一阻塞 UI 就冻结（点击无响应、窗口尺寸乱跳）。改成异步
+      // begin()，回调里再 result。
+      case "importPhotos": importPhotosAsync(call.arguments, result: result)
+      case "pickFile": pickFileAsync(result)
+      case "saveFile": saveFileAsync(call.arguments, result: result)
       case "shareFile": result(shareFile(call.arguments));
       case "shareCacheDir": result(Self.cacheDir.path);
       default: result(FlutterMethodNotImplemented)
@@ -80,7 +103,7 @@ enum DesktopChannels {
 
   // MARK: - 文件通道
 
-  private static func importPhotos(_ arguments: Any?) -> [String: Any] {
+  private static func importPhotosAsync(_ arguments: Any?, result: @escaping FlutterResult) {
     let args = arguments as? [String: Any] ?? [:]
     let dir = args["dir"] as? String ?? incomingDir.path
     let target = URL(fileURLWithPath: dir, isDirectory: true)
@@ -92,20 +115,28 @@ enum DesktopChannels {
     panel.allowsMultipleSelection = true
     panel.allowedContentTypes = photoExtensions.compactMap { UTType(filenameExtension: $0) }
     panel.message = "选择要导入 CamImg 的照片"
-    guard panel.runModal() == .OK else { return [:] }
+    panel.begin { response in
+      log("IMPORT panel response=\(response.rawValue) urls=\(panel.urls.count) dir=\(dir)")
+      guard response == .OK else { result([:]); return }
 
-    var imported: [[String: Any]] = []
-    var skipped: [String] = []
-    for url in panel.urls {
-      let name = uniqueName(url.lastPathComponent, in: target)
-      do {
-        try FileManager.default.copyItem(at: url, to: target.appendingPathComponent(name))
-        imported.append(["name": name])
-      } catch {
-        skipped.append("\(url.lastPathComponent): \(error.localizedDescription)")
+      var imported: [[String: Any]] = []
+      var skipped: [String] = []
+      for url in panel.urls {
+        // 沙箱下 NSOpenPanel 返回的是 security-scoped URL：不先取得访问权限，
+        // copyItem 会报「文件不存在」（用户明明在面板里选到了它）。
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = Self.uniqueName(url.lastPathComponent, in: target)
+        do {
+          try FileManager.default.copyItem(at: url, to: target.appendingPathComponent(name))
+          imported.append(["name": name])
+        } catch {
+          log("IMPORT copy failed \(url.lastPathComponent): \(error.localizedDescription)")
+          skipped.append("\(url.lastPathComponent): \(error.localizedDescription)")
+        }
       }
+      result(["imported": imported, "skipped": skipped, "heifBlocked": 0])
     }
-    return ["imported": imported, "skipped": skipped, "heifBlocked": 0]
   }
 
   private static func uniqueName(_ name: String, in dir: URL) -> String {
@@ -120,7 +151,7 @@ enum DesktopChannels {
     return candidate
   }
 
-  private static func pickFile() -> [String: Any]? {
+  private static func pickFileAsync(_ result: @escaping FlutterResult) {
     let panel = NSOpenPanel()
     panel.canChooseFiles = true
     panel.canChooseDirectories = false
@@ -128,23 +159,33 @@ enum DesktopChannels {
       UTType(filenameExtension: $0)
     }
     panel.message = "选择预设或配置文件"
-    guard panel.runModal() == .OK, let url = panel.url,
-          let data = try? Data(contentsOf: url) else { return nil }
-    return [
-      "name": url.lastPathComponent,
-      "bytes": FlutterStandardTypedData(bytes: data),
-    ]
+    panel.begin { response in
+      guard response == .OK, let url = panel.url else { result(nil); return }
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      guard let data = try? Data(contentsOf: url) else { result(nil); return }
+      result([
+        "name": url.lastPathComponent,
+        "bytes": FlutterStandardTypedData(bytes: data),
+      ])
+    }
   }
 
-  private static func saveFile(_ arguments: Any?) -> Bool {
+  private static func saveFileAsync(_ arguments: Any?, result: @escaping FlutterResult) {
     let args = arguments as? [String: Any] ?? [:]
     let name = args["name"] as? String ?? "camimg"
-    guard let data = args["bytes"] as? FlutterStandardTypedData else { return false }
+    guard let data = args["bytes"] as? FlutterStandardTypedData else { result(false); return }
     let panel = NSSavePanel()
     panel.nameFieldStringValue = name
-    guard panel.runModal() == .OK, let url = panel.url else { return false }
-    try? data.data.write(to: url)
-    return true
+    panel.begin { response in
+      guard response == .OK, let url = panel.url else { result(false); return }
+      do {
+        try data.data.write(to: url)
+        result(true)
+      } catch {
+        result(FlutterError(code: "SAVE_FAILED", message: error.localizedDescription, details: nil))
+      }
+    }
   }
 
   private static func shareFile(_ arguments: Any?) -> Bool {

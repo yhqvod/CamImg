@@ -134,8 +134,17 @@ class _DesktopShellState extends State<DesktopShell> {
     setState(() => _busy = true);
     try {
       final result = await MediaBridge.importPhotos(await _incoming);
-      if (result == null || result.count == 0) return;
+      if (result == null || result.count == 0) {
+        if (result?.skipped.isNotEmpty ?? false) {
+          if (mounted) setState(() => _error = '导入失败：${result!.skipped.join('；')}');
+        }
+        return;
+      }
       await _refreshLibrary();
+      if (_library.isEmpty) {
+        if (mounted) setState(() => _error = '导入完成，但没有在读到的目录里找到文件');
+        return;
+      }
       final newest = _library.firstWhere(
         (p) => p.fileName == result.imported.last,
         orElse: () => _library.first,
@@ -214,18 +223,9 @@ class _DesktopShellState extends State<DesktopShell> {
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    if (_tab != 1) {
-                      return IndexedStack(
-                        index: _tab == 0 ? 0 : 1,
-                        children: [
-                          GalleryPage(),
-                          if (_photo == null)
-                            _empty(t, '先在图库里选一张照片')
-                          else
-                            EditPage(photo: _photo!),
-                        ],
-                      );
-                    }
+                    // 三栏尺寸恒定：切图库/编辑只换中间区域，不拆掉左右栏。
+                    // 之前 tab != 1 时整块换成单页，窗口宽度突然从「画布 584」
+                    // 跳到全宽，用户看到的就是「点一下尺寸就变」。
                     final spare = constraints.maxWidth -
                         DesktopMetrics.leftRail -
                         DesktopMetrics.rightRail -
@@ -241,7 +241,15 @@ class _DesktopShellState extends State<DesktopShell> {
                       children: [
                         SizedBox(width: left, child: _leftRail(t)),
                         _divider(t),
-                        Expanded(child: _canvas(t)),
+                        Expanded(
+                          child: switch (_tab) {
+                            0 => GalleryPage(),
+                            2 => _photo == null
+                                ? _empty(t, '先在图库里选一张照片')
+                                : EditPage(photo: _photo!),
+                            _ => _canvas(t),
+                          },
+                        ),
                         _divider(t),
                         SizedBox(width: right, child: _rightRail(t)),
                       ],

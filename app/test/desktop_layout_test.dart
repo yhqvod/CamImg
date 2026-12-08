@@ -5,6 +5,7 @@ library;
 import 'package:camimg/desktop/desktop_shell.dart';
 import 'package:camimg/film/film_catalog.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -90,6 +91,56 @@ void main() {
     await tester.enterText(find.byType(TextField).last, '不存在的胶片');
     await tester.pumpAndSettle();
     expect(find.text('0 个胶片'), findsOneWidget);
+  });
+
+  testWidgets('切换顶栏页签时三栏宽度恒定，不再整块变形', (tester) async {
+    await pumpShell(tester);
+
+    double railWidth() {
+      final sized = tester.widgetList<SizedBox>(find.byType(SizedBox)).toList();
+      for (final s in sized) {
+        if (s.width == DesktopMetrics.leftRail) return s.width!;
+      }
+      return 0;
+    }
+
+    expect(railWidth(), DesktopMetrics.leftRail);
+    for (final label in ['图库', '编辑', '冲洗']) {
+      await tester.tap(find.text(label));
+      // 图库页有常驻动画（加载指示），pumpAndSettle 会超时；布局只需一帧。
+      await tester.pump();
+      expect(railWidth(), DesktopMetrics.leftRail,
+          reason: '切到「$label」后左栏不能被拆掉，否则画布宽度会跳变');
+    }
+  });
+
+  testWidgets('点导入按钮真的调用文件通道；取消导入不崩也不留假状态', (tester) async {
+    final calls = <String>[];
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final channel = MethodChannel('com.camimg.camimg/files');
+    channel.setMockMethodCallHandler((call) async {
+      calls.add(call.method);
+      return null; // 用户在文件面板点取消
+    });
+    final sftp = MethodChannel('com.camimg.camimg/sftp');
+    sftp.setMockMethodCallHandler((call) async {
+      if (call.method == 'getIncomingDir') return '/tmp/camimg-none';
+      return null;
+    });
+    addTearDown(() {
+      channel.setMockMethodCallHandler(null);
+      sftp.setMockMethodCallHandler(null);
+    });
+
+    await pumpShell(tester);
+    await tester.tap(find.text('导入照片'));
+    await tester.pumpAndSettle();
+
+    expect(calls, contains('importPhotos'),
+        reason: '导入按钮必须打到安卓那套 files 通道，不能是装饰');
+    expect(find.text('导入中…'), findsNothing,
+        reason: '取消后必须回到未忙碌状态，否则按钮永久禁用');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('画布指向真实冲洗入口，不再写「只呈现布局」', (tester) async {
