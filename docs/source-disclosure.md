@@ -21,6 +21,7 @@ GPL-3.0 §5 要求分发修改版时注明改动。这份文件就是那份说�
 | 2026-11-23 | `refs/spektra/tools/glslangValidator` | 转发到 NDK 自带 `glslc` 的 shim（仅构建期） | 否 |
 | 2026-11-23 | `app/assets/spektra/vulkan/*.spv` | 由引擎 `src/shaders/vulkan/*.comp` 编译；着色器源码未改 | 否 |
 | 2026-12-08 | `scripts/spektrafilm_audit.py` | 上游追新巡检（工具，不随包分发） | 否 |
+| 2026-12-08 | `app/macos/Runner/Resources/libspektralab_engine.dylib`、`app/assets/spektra/spektralab.metallib`、`spektralab.metalar` | 用 `engine/build.sh dylib` 从仓库内当前引擎源码编译的 macOS Metal 构建；源码未改，内核沿用上游的 safe-math 编译参数 | 否（编译产物，与安卓 Vulkan 构建同源） |
 
 ## 引擎行为改动
 

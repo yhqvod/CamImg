@@ -1,14 +1,27 @@
-/// CamImg 桌面壳：三栏布局，规格来自 refs/spektra-macos-ui.md 的实测。
+/// CamImg 桌面工作台：布局参考 SpektraLab / spektrafilm，功能仍是 CamImg
+/// 安卓版那一套——同一台显影引擎、同一份参数 schema、同一份胶片目录。
 ///
-/// 手机端（lib/main.dart）与桌面端（lib/main_macos.dart）共用 AppState / 主题 /
-/// FilmCatalog，但不共用页面：桌面端不加载 aarch64 的 .so，也不调用引擎渲染。
-/// 这里呈现的是布局与参数交互；真渲染仍只在安卓设备上进行。
+/// 桌面端和手机端共用 FilmDeveloper / FilmCatalog / GalleryService，只把
+/// 平台相关的部分换掉：Metal 动态库代替 aarch64 .so，NSOpenPanel 代替 SAF。
 library;
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../film/film_catalog.dart';
+import '../film/film_developer.dart';
+import '../film/film_params.dart';
+import '../models/photo.dart';
+import '../pages/edit_page.dart';
+import '../pages/gallery_page.dart';
+import '../services/gallery_service.dart';
+import '../services/media_bridge.dart';
+import '../services/sftp_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/lr_slider.dart';
 
 /// 实测规格（逻辑点）。改这些值要同步 test/desktop_layout_test.dart。
 class DesktopMetrics {
@@ -37,25 +50,153 @@ class DesktopShell extends StatefulWidget {
 }
 
 class _DesktopShellState extends State<DesktopShell> {
-  /// 右侧胶片栏的筛选：全部 / 胶片 / 相纸。
+  final FilmDeveloper _dev = FilmDeveloper();
+
+  int _tab = 1; // 0 图库 / 1 冲洗 / 2 编辑
   String _stockFilter = 'all';
-  /// 左栏顶部分组（对应 spektrafilm 的 MAIN/FILM/PRINT…）。
-  String _section = 'develop';
-  /// 当前选中的胶片 id。
-  String? _selectedFilm;
-  /// 展开的参数节。
-  final Set<String> _openGroups = {'exposure', 'whiteBalance'};
+  String _search = '';
+  String _section = 'main';
+  bool _showOriginal = false;
+  bool _busy = false;
+  bool _exporting = false;
+  String? _error;
+  Photo? _photo;
+  List<Photo> _library = const [];
 
-  FilmStock? get _current => widget.catalog.stock(_selectedFilm ?? '') ??
-      (widget.catalog.films.isEmpty ? null : widget.catalog.films.first);
+  FilmCatalog get _catalog => _dev.catalog ?? widget.catalog;
 
-  List<FilmStock> get _stocks {
-    final all = switch (_stockFilter) {
-      'film' => widget.catalog.films,
-      'paper' => widget.catalog.papers,
-      _ => widget.catalog.stocks,
-    };
-    return all;
+  @override
+  void initState() {
+    super.initState();
+    _dev.addListener(_onDevChanged);
+    unawaited(_boot());
+  }
+
+  @override
+  void dispose() {
+    _dev.removeListener(_onDevChanged);
+    _dev.dispose();
+    super.dispose();
+  }
+
+  void _onDevChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _boot() async {
+    try {
+      await _dev.start();
+      await _refreshLibrary();
+    } catch (e) {
+      if (mounted) setState(() => _error = '引擎启动失败：$e');
+    }
+  }
+
+  /// 接收目录就是安卓照片库的落盘点，桌面版由原生通道给出。
+  Future<String> get _incoming async =>
+      await SftpService().getIncomingDir() ??
+      '${Platform.environment['HOME']}/Pictures/CamImg/incoming';
+
+  static const _extensions = [
+    '.jpg', '.jpeg', '.png', '.heic', '.tif', '.tiff',
+    '.arw', '.dng', '.nef', '.cr2', '.raf', '.rw2',
+  ];
+
+  static const _rawExtensions = [
+    '.arw', '.dng', '.nef', '.cr2', '.raf', '.rw2',
+  ];
+
+  Future<void> _refreshLibrary() async {
+    try {
+      final dir = Directory(await _incoming);
+      if (!dir.existsSync()) return;
+      final items = <Photo>[];
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        final lower = entity.path.toLowerCase();
+        if (!_extensions.any(lower.endsWith)) continue;
+        final stat = await entity.stat();
+        items.add(Photo(
+          path: entity.path,
+          type: _rawExtensions.any(lower.endsWith) ? PhotoType.raw : PhotoType.jpeg,
+          size: stat.size,
+          modified: stat.modified,
+        ));
+      }
+      items.sort((a, b) => b.modified.compareTo(a.modified));
+      if (mounted) setState(() => _library = items);
+    } catch (_) {
+      // 测试环境没有原生通道；图库留空即可，不能让整个工作台崩掉。
+    }
+  }
+
+  Future<void> _import() async {
+    setState(() => _busy = true);
+    try {
+      final result = await MediaBridge.importPhotos(await _incoming);
+      if (result == null || result.count == 0) return;
+      await _refreshLibrary();
+      final newest = _library.firstWhere(
+        (p) => p.fileName == result.imported.last,
+        orElse: () => _library.first,
+      );
+      await _openPhoto(newest);
+    } catch (e) {
+      if (mounted) setState(() => _error = '导入失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// ui.Image 交给显影页前必须 clone：解码出来的 codec 帧会被本方法释放。
+  Future<void> _openPhoto(Photo photo) async {
+    setState(() => _busy = true);
+    try {
+      final bytes = await File(photo.path).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      try {
+        await _dev.open(frame.image);
+      } finally {
+        frame.image.dispose();
+        codec.dispose();
+      }
+      if (mounted) {
+        setState(() {
+          _photo = photo;
+          _tab = 1;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = '打开照片失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _export() async {
+    if (!_dev.opened) return;
+    setState(() => _exporting = true);
+    try {
+      final image = await _dev.renderFull();
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (data == null) throw StateError('编码 PNG 失败');
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(RegExp(r'[:.\-]'), '')
+          .substring(0, 14);
+      await GalleryService().saveToGallery(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        'camimg_film_$stamp.png',
+        format: 'png',
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = '导出失败：$e');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
   }
 
   @override
@@ -63,7 +204,6 @@ class _DesktopShellState extends State<DesktopShell> {
     return AnimatedBuilder(
       animation: AppState.instance,
       builder: (context, _) {
-        // 桌面壳固定深色（两份参考都是深色工作台）；手机端偏好不被改写。
         final t = AppState.instance.theme.forBrightness(Brightness.dark);
         return Material(
           color: t.bg,
@@ -72,10 +212,20 @@ class _DesktopShellState extends State<DesktopShell> {
             children: [
               SizedBox(height: DesktopMetrics.topBar, child: _topBar(t)),
               Expanded(
-                // 实测尺寸是默认窗口的比例；窗口缩小时两栏按同一比例收，
-                // 画布始终留至少 240 逻辑点，避免溢出成黄黑条。
                 child: LayoutBuilder(
                   builder: (context, constraints) {
+                    if (_tab != 1) {
+                      return IndexedStack(
+                        index: _tab == 0 ? 0 : 1,
+                        children: [
+                          GalleryPage(),
+                          if (_photo == null)
+                            _empty(t, '先在图库里选一张照片')
+                          else
+                            EditPage(photo: _photo!),
+                        ],
+                      );
+                    }
                     final spare = constraints.maxWidth -
                         DesktopMetrics.leftRail -
                         DesktopMetrics.rightRail -
@@ -116,7 +266,6 @@ class _DesktopShellState extends State<DesktopShell> {
       color: t.bar,
       child: Row(
         children: [
-          // macOS 三个窗口点：只作视觉锚点，不是可点按钮。
           for (final c in [t.danger, t.star, t.success])
             Container(
               width: 9,
@@ -125,34 +274,47 @@ class _DesktopShellState extends State<DesktopShell> {
               decoration: BoxDecoration(color: c, shape: BoxShape.circle),
             ),
           const SizedBox(width: 14),
-          Text('CamImg', style: TextStyle(color: t.text, fontSize: 13, fontWeight: FontWeight.w600)),
+          Text('CamImg',
+              style: TextStyle(color: t.text, fontSize: 13, fontWeight: FontWeight.w600)),
           const SizedBox(width: 18),
-          // 居中分段控件：图库 / 冲洗 / 编辑。
           Center(
             child: _segments(
               t,
               items: const ['图库', '冲洗', '编辑'],
-              active: '冲洗',
-              onTap: (_) {},
+              active: switch (_tab) { 0 => '图库', 1 => '冲洗', _ => '编辑' },
+              onTap: (label) => setState(() => _tab = switch (label) {
+                    '图库' => 0, '冲洗' => 1, _ => 2,
+                  }),
             ),
           ),
           const Spacer(),
           TextButton(
-            onPressed: () {},
+            onPressed: _busy ? null : _import,
+            child: Text(_busy ? '导入中…' : '导入照片',
+                style: TextStyle(color: t.text, fontSize: 12)),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _exporting || !_dev.opened ? null : _export,
             style: TextButton.styleFrom(
               backgroundColor: t.accent,
               foregroundColor: t.onAccent,
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
             ),
-            child: const Text('导出', style: TextStyle(fontSize: 12)),
+            child: Text(_exporting ? '导出中…' : '导出',
+                style: const TextStyle(fontSize: 12)),
           ),
         ],
       ),
     );
   }
 
-  Widget _segments(AppTheme t, {required List<String> items, required String active, required ValueChanged<String> onTap, bool compact = false}) {
+  Widget _segments(AppTheme t,
+      {required List<String> items,
+      required String active,
+      required ValueChanged<String> onTap,
+      bool compact = false}) {
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(color: t.chip, borderRadius: BorderRadius.circular(7)),
@@ -168,11 +330,12 @@ class _DesktopShellState extends State<DesktopShell> {
                   color: item == active ? t.highlight : Colors.transparent,
                   borderRadius: BorderRadius.circular(5),
                 ),
-                child: Text(item, style: TextStyle(
-                  color: item == active ? t.onHighlight : t.subtext,
-                  fontSize: 12,
-                  fontWeight: item == active ? FontWeight.w600 : FontWeight.normal,
-                )),
+                child: Text(item,
+                    style: TextStyle(
+                      color: item == active ? t.onHighlight : t.subtext,
+                      fontSize: 12,
+                      fontWeight: item == active ? FontWeight.w600 : FontWeight.normal,
+                    )),
               ),
             ),
         ],
@@ -181,12 +344,12 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Widget _leftRail(AppTheme t) {
+    final fields = _fieldsForSection();
     return DefaultTextStyle(
       style: TextStyle(color: t.text, fontSize: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 分组 tab：MAIN / FILM / PRINT / ADVANCED（spektrafilm 的组织方式）。
           Container(
             height: 34,
             color: t.chip,
@@ -218,21 +381,14 @@ class _DesktopShellState extends State<DesktopShell> {
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
               children: [
-                _histogram(t),
-                const SizedBox(height: 8),
-                _selectedStock(t),
-                const SizedBox(height: 8),
-                _group(t, key: 'exposure', title: '曝光', children: [
-                  _slider(t, label: '胶片曝光', value: '0.0 EV', fraction: 0.5),
-                  _slider(t, label: '相机自动曝光', value: '1.00', fraction: 0.62),
-                ]),
-                _group(t, key: 'whiteBalance', title: '白平衡', children: [
-                  _slider(t, label: '色温', value: '5187 K', fraction: 0.48),
-                  _slider(t, label: '色调', value: '+17', fraction: 0.55),
-                ]),
-                _group(t, key: 'grain', title: '颗粒', children: [
-                  _slider(t, label: '颗粒强度', value: '0.00', fraction: 0.3),
-                ]),
+                if (_error != null) _errorCard(t, _error!),
+                for (final f in fields) _field(t, f),
+                if (fields.isEmpty && _error == null)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text('正在读取引擎参数…',
+                        style: TextStyle(color: t.faint, fontSize: 11)),
+                  ),
               ],
             ),
           ),
@@ -241,176 +397,188 @@ class _DesktopShellState extends State<DesktopShell> {
     );
   }
 
-  Widget _histogram(AppTheme t) {
-    return Container(
-      height: 78,
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(6)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('直方图', style: TextStyle(color: t.subtext, fontSize: 10)),
-          const SizedBox(height: 4),
-          Expanded(
-            child: CustomPaint(
-              painter: _HistogramPainter(line: t.accent, grid: t.line),
-              size: Size.infinite,
-            ),
-          ),
-          Row(
+  /// 左栏四页签与引擎的六栏工序对齐：MAIN 只放常用几项，ADVANCED 收后三栏。
+  List<FilmParamField> _fieldsForSection() {
+    final all = _dev.schema;
+    if (all.isEmpty) return const [];
+    final mainNames = {
+      'film_exposure', 'grain_amount', 'halation_amount',
+      'print_exposure', 'white_balance_temperature', 'white_balance_tint',
+    };
+    return switch (_section) {
+      'main' => [
+          for (final f in all)
+            if (mainNames.contains(f.name)) f,
+        ],
+      'film' => _dev.fieldsOf(FilmPanel.film),
+      'print' => _dev.fieldsOf(FilmPanel.print),
+      _ => [
+          ..._dev.fieldsOf(FilmPanel.scene),
+          ..._dev.fieldsOf(FilmPanel.effects),
+          ..._dev.fieldsOf(FilmPanel.image),
+        ],
+    };
+  }
+
+  Widget _field(AppTheme t, FilmParamField f) {
+    final settings = _dev.settings;
+    if (settings == null) return const SizedBox.shrink();
+    final value = settings[f.name];
+    final inactive = _dev.isInactive(f.name);
+    final fallback = f.defaultValue is num ? (f.defaultValue as num).toDouble() : 0.0;
+    final label = Text(f.label,
+        style: TextStyle(color: inactive ? t.faint : t.subtext, fontSize: 11));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: switch (f.type) {
+        FilmFieldType.boolean => Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('ISO 720', style: TextStyle(color: t.faint, fontSize: 9)),
-              Text('1/500 s', style: TextStyle(color: t.faint, fontSize: 9)),
+              label,
+              Checkbox(
+                value: value is bool ? value : false,
+                activeColor: t.accent,
+                onChanged: inactive ? null : (v) => _dev.set(f.name, v ?? false),
+              ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _selectedStock(AppTheme t) {
-    final stock = _current;
-    return Container(
-      padding: const EdgeInsets.all(9),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(6)),
-      child: Row(
-        children: [
-          Container(
-            width: 30, height: 30,
-            decoration: BoxDecoration(
-              color: _swatch(stock),
-              borderRadius: BorderRadius.circular(5),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(stock?.name ?? '未选胶片', maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: t.text, fontSize: 12, fontWeight: FontWeight.w600)),
-                Text(stock?.kindZh ?? '', style: TextStyle(color: t.faint, fontSize: 10)),
-              ],
-            ),
-          ),
-          Icon(Icons.expand_more, size: 16, color: t.faint),
-        ],
-      ),
-    );
-  }
-
-  Widget _group(AppTheme t, {required String key, required String title, required List<Widget> children}) {
-    final open = _openGroups.contains(key);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(6)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            onTap: () => setState(() {
-              if (open) {
-                _openGroups.remove(key);
-              } else {
-                _openGroups.add(key);
-              }
-            }),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-              child: Row(
+        FilmFieldType.text => f.options.isEmpty
+            ? Row(
                 children: [
-                  Icon(open ? Icons.expand_less : Icons.expand_more, size: 14, color: t.faint),
-                  const SizedBox(width: 6),
-                  Text(title, style: TextStyle(color: t.text, fontSize: 11, fontWeight: FontWeight.w600)),
+                  SizedBox(width: 110, child: label),
+                  Expanded(
+                    child: TextFormField(
+                      initialValue: value?.toString() ?? '',
+                      style: TextStyle(color: t.text, fontSize: 11),
+                      onFieldSubmitted: (v) => _dev.set(f.name, v),
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  SizedBox(width: 110, child: label),
+                  Expanded(
+                    child: DropdownButton<String>(
+                      value: settings.text(f.name, f.options.first.value),
+                      isExpanded: true,
+                      dropdownColor: t.surface,
+                      style: TextStyle(color: t.text, fontSize: 11),
+                      items: [
+                        for (final o in f.options)
+                          DropdownMenuItem(value: o.value, child: Text(o.label)),
+                      ],
+                      onChanged: inactive
+                          ? null
+                          : (v) {
+                              if (v != null) _dev.set(f.name, v);
+                            },
+                    ),
+                  ),
                 ],
               ),
-            ),
-          ),
-          if (open) ...children,
-        ],
-      ),
-    );
-  }
-
-  Widget _slider(AppTheme t, {required String label, required String value, required double fraction}) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(label, style: TextStyle(color: t.subtext, fontSize: 10)),
-              Text(value, style: TextStyle(color: t.text, fontSize: 10)),
-            ],
-          ),
-          const SizedBox(height: 3),
-          SizedBox(
-            height: 14,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    height: 3,
-                    decoration: BoxDecoration(
-                      color: t.line,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    child: Align(
-                      alignment: Alignment(fraction * 2 - 1, 0),
-                      widthFactor: 1,
-                      child: Container(
-                        width: 8, height: 14,
-                        decoration: BoxDecoration(
-                          color: t.accent,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+        _ => f.isSlider
+            ? LrSlider(
+                label: f.label,
+                value: settings.number(f.name, fallback),
+                min: f.lo!,
+                max: f.hi!,
+                center: f.lo! < 0 && f.hi! > 0 ? 0 : null,
+                decimals: f.type == FilmFieldType.integer ? 0 : 2,
+                enabled: !inactive,
+                onChanged: (v) => _dev.set(
+                  f.name,
+                  f.type == FilmFieldType.integer ? v.round() : v,
+                ),
+                onFeedback: (_) {},
+              )
+            : Row(
+                children: [
+                  SizedBox(width: 110, child: label),
+                  Expanded(
+                    child: TextFormField(
+                      initialValue: '${value ?? ''}',
+                      style: TextStyle(color: t.text, fontSize: 11),
+                      onFieldSubmitted: (v) => _dev.set(
+                        f.name,
+                        f.type == FilmFieldType.integer
+                            ? int.tryParse(v) ?? 0
+                            : double.tryParse(v) ?? 0,
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-        ],
+                ],
+              ),
+      },
+    );
+  }
+
+  Widget _errorCard(AppTheme t, String message) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: t.danger),
       ),
+      child: Text(message, style: TextStyle(color: t.text, fontSize: 10)),
     );
   }
 
   Widget _canvas(AppTheme t) {
+    final image = _showOriginal ? _dev.source : _dev.image;
     return Container(
       color: t.photoBg,
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // 相纸白边 + 照片占位。桌面端没有引擎，不放真渲染结果。
-          Container(
-            width: double.infinity,
-            height: double.infinity,
-            padding: const EdgeInsets.all(24),
-            child: Container(
-              color: t.bg,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.photo_size_select_actual_outlined, size: 44, color: t.faint),
-                    const SizedBox(height: 10),
-                    Text('把照片拖到这里', style: TextStyle(color: t.subtext, fontSize: 13)),
-                    const SizedBox(height: 4),
-                    Text('桌面版只呈现布局；胶片渲染请在安卓设备上进行',
-                        style: TextStyle(color: t.faint, fontSize: 11)),
-                  ],
+          if (image != null)
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: RawImage(image: image, fit: BoxFit.contain),
+              ),
+            )
+          else
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.photo_size_select_actual_outlined,
+                    size: 44, color: t.faint),
+                const SizedBox(height: 10),
+                Text('从图库选择照片，或点上方「导入照片」',
+                    style: TextStyle(color: t.subtext, fontSize: 13)),
+                const SizedBox(height: 4),
+                Text('同一台显影引擎：Metal 版在 Mac 上直接冲洗',
+                    style: TextStyle(color: t.faint, fontSize: 11)),
+              ],
+            ),
+          if (image != null)
+            Positioned(
+              right: 10,
+              top: 8,
+              child: GestureDetector(
+                onTap: () => setState(() => _showOriginal = !_showOriginal),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: t.bar.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(_showOriginal ? '显示成品' : '查看原图',
+                      style: TextStyle(color: t.text, fontSize: 10)),
                 ),
               ),
             ),
-          ),
           Positioned(
-            left: 12, bottom: 8,
-            child: Text('1/500 s  •  已冲洗  •  ${_current?.name ?? '—'}',
-                style: TextStyle(color: t.subtext, fontSize: 10)),
+            left: 12,
+            bottom: 8,
+            child: Text(
+              '${_photo?.fileName ?? '未选照片'}  •  ${_dev.busy ? '冲洗中' : '已就绪'}  •  '
+              '${_catalog.stock(_dev.settings?.filmStock ?? '')?.name ?? '—'}',
+              style: TextStyle(color: t.subtext, fontSize: 10),
+            ),
           ),
         ],
       ),
@@ -418,11 +586,21 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Widget _rightRail(AppTheme t) {
-    final stocks = _stocks;
+    final all = switch (_stockFilter) {
+      'film' => _catalog.films,
+      'paper' => _catalog.papers,
+      _ => _catalog.stocks,
+    };
+    final query = _search.trim().toLowerCase();
+    final stocks = query.isEmpty
+        ? all
+        : all.where((s) =>
+            s.name.toLowerCase().contains(query) ||
+            s.id.toLowerCase().contains(query)).toList();
+    final selected = _dev.settings?.filmStock;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 计数 + 搜索（SpektraLab 右栏顶部）。
         Container(
           height: 38,
           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -432,17 +610,31 @@ class _DesktopShellState extends State<DesktopShell> {
               const SizedBox(width: 10),
               SizedBox(
                 width: 140,
-                child: _segments(t, items: const ['全部', '胶片', '相纸'], compact: true,
+                child: _segments(
+                  t,
+                  items: const ['全部', '胶片', '相纸'],
+                  compact: true,
                   active: switch (_stockFilter) {
                     'film' => '胶片', 'paper' => '相纸', _ => '全部',
                   },
                   onTap: (label) => setState(() => _stockFilter = switch (label) {
-                    '胶片' => 'film', '相纸' => 'paper', _ => 'all',
-                  }),
+                        '胶片' => 'film', '相纸' => 'paper', _ => 'all',
+                      }),
                 ),
               ),
               const Spacer(),
-              Icon(Icons.search, size: 15, color: t.faint),
+              SizedBox(
+                width: 130,
+                child: TextField(
+                  style: TextStyle(color: t.text, fontSize: 11),
+                  decoration: InputDecoration(
+                    hintText: '搜索',
+                    hintStyle: TextStyle(color: t.faint, fontSize: 11),
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setState(() => _search = v),
+                ),
+              ),
             ],
           ),
         ),
@@ -458,9 +650,9 @@ class _DesktopShellState extends State<DesktopShell> {
             itemCount: stocks.length,
             itemBuilder: (context, i) {
               final s = stocks[i];
-              final selected = s.id == _current?.id;
+              final isSelected = s.id == selected;
               return GestureDetector(
-                onTap: () => setState(() => _selectedFilm = s.id),
+                onTap: () => s.isFilm ? _dev.setFilm(s.id) : _dev.setPrint(s.id),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -469,7 +661,7 @@ class _DesktopShellState extends State<DesktopShell> {
                         decoration: BoxDecoration(
                           color: _swatch(s),
                           borderRadius: BorderRadius.circular(5),
-                          border: selected
+                          border: isSelected
                               ? Border.all(color: t.highlight, width: 2)
                               : Border.all(color: t.line, width: 1),
                         ),
@@ -506,14 +698,22 @@ class _DesktopShellState extends State<DesktopShell> {
       color: t.bar,
       child: Row(
         children: [
-          Text('CamImg · 桌面布局 1.3.66', style: TextStyle(color: t.faint, fontSize: 10)),
+          Text('CamImg · 桌面工作台 · ${_dev.schema.length} 个可调参数',
+              style: TextStyle(color: t.faint, fontSize: 10)),
           const Spacer(),
-          Text('窗口 ${DesktopMetrics.windowWidth.toInt()}×${DesktopMetrics.windowHeight.toInt()} · 最小 ${DesktopMetrics.minWindowWidth.toInt()}×${DesktopMetrics.minWindowHeight.toInt()}',
+          Text('${_dev.lastTier.isEmpty ? '待机' : _dev.lastTier} '
+              '${_dev.lastRenderMs}ms · 胶片 ${_catalog.stocks.length} 支',
               style: TextStyle(color: t.faint, fontSize: 10)),
         ],
       ),
     );
   }
+
+  Widget _empty(AppTheme t, String text) => Container(
+        color: t.bg,
+        alignment: Alignment.center,
+        child: Text(text, style: TextStyle(color: t.faint, fontSize: 13)),
+      );
 
   Color _swatch(FilmStock? s) {
     if (s == null) return Colors.grey.shade700;
@@ -521,33 +721,4 @@ class _DesktopShellState extends State<DesktopShell> {
     if (value == null) return Colors.grey.shade700;
     return Color(value | 0xFF000000);
   }
-}
-
-class _HistogramPainter extends CustomPainter {
-  const _HistogramPainter({required this.line, required this.grid});
-
-  final Color line;
-  final Color grid;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()..color = grid..strokeWidth = 0.5;
-    for (var i = 1; i < 4; i++) {
-      final x = size.width * i / 4;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
-    }
-    final path = Path()..moveTo(0, size.height);
-    // 固定形状：只做布局示意，不代表真实直方图。
-    final points = [0.05, 0.12, 0.30, 0.58, 0.82, 0.66, 0.42, 0.24, 0.12, 0.06];
-    for (var i = 0; i < points.length; i++) {
-      path.lineTo(size.width * i / (points.length - 1), size.height * (1 - points[i]));
-    }
-    path.lineTo(size.width, size.height);
-    path.close();
-    canvas.drawPath(path, Paint()..color = line.withValues(alpha: 0.25));
-    canvas.drawPath(path, Paint()..color = line..style = PaintingStyle.stroke..strokeWidth = 1.2);
-  }
-
-  @override
-  bool shouldRepaint(covariant _HistogramPainter old) => line != old.line || grid != old.grid;
 }

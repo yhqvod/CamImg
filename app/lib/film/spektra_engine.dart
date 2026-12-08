@@ -415,11 +415,22 @@ class SpektraEngineException implements Exception {
 /// 引擎按文件名读常量表、profile 与 SPIR-V，不能从 APK 的 asset 流里读，
 /// 所以首次启动要落盘。用版本戳避免每次冷启动都重写 24 MB。
 Future<String> prepareResources() async {
-  final incoming = await SftpService().getIncomingDir();
-  if (incoming == null) throw StateError('无法获取应用目录');
-  final root = Directory('${Directory(incoming).parent.path}/spektra');
+  late final Directory root;
+  late final String version;
+  if (Platform.isMacOS) {
+    // macOS 没有安卓的 SFTP 接收目录 MethodChannel。桌面版用用户目录下的
+    // 应用缓存；Metal 引擎按文件名读资源，目录位置本身不影响像素结果。
+    final home = Platform.environment['HOME'];
+    if (home == null) throw StateError('无法获取用户目录');
+    root = Directory('$home/.camimg/spektra');
+    version = 'spk-2.4.2-macos-1';
+  } else {
+    final incoming = await SftpService().getIncomingDir();
+    if (incoming == null) throw StateError('无法获取应用目录');
+    root = Directory('${Directory(incoming).parent.path}/spektra');
+    version = 'spk-2.4.2-android-1';
+  }
   final stamp = File('${root.path}/.asset_version');
-  const version = 'spk-2.4.2-android-1';
   if (await stamp.exists() && await stamp.readAsString() == version) {
     return root.path;
   }

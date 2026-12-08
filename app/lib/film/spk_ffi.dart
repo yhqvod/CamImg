@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:io' show File, Platform;
 
 import 'package:ffi/ffi.dart';
 
@@ -156,9 +157,22 @@ class SpkBindings {
 
   static SpkBindings? _instance;
 
-  /// 加载 `libspektralab_engine.so`（aarch64，打包在 jniLibs）。
-  static SpkBindings instance() =>
-      _instance ??= SpkBindings._(DynamicLibrary.open('libspektralab_engine.so'));
+  /// 安卓加载 `libspektralab_engine.so`（aarch64，打包在 jniLibs）；
+  /// macOS 加载同一份 C ABI 的 Metal 版 dylib（打进 app bundle 的 Resources）。
+  /// 两边头文件相同，符号与结构体布局一致，只有动态库文件名不同。
+  static SpkBindings instance() => _instance ??= SpkBindings._(_load());
+
+  static DynamicLibrary _load() {
+    if (!Platform.isMacOS) {
+      return DynamicLibrary.open('libspektralab_engine.so');
+    }
+    // Flutter macOS 的可执行文件在 <App>.app/Contents/MacOS/camimg，
+    // dylib 落在同级的 Resources 里。用绝对路径，避免依赖进程工作目录。
+    final contents = File(Platform.resolvedExecutable).parent.parent.path;
+    return DynamicLibrary.open(
+      '$contents/Resources/libspektralab_engine.dylib',
+    );
+  }
 
   final SpkEngineCreateDart engineCreate;
   final SpkEngineDestroyDart engineDestroy;

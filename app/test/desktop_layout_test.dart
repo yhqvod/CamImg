@@ -1,5 +1,5 @@
-/// 桌面三栏布局的判据。数字来自 refs/spektra-macos-ui.md 的逐像素实测，
-/// 不是随手取的整数——改这里之前先改那份规格文档。
+/// 桌面工作台的判据：布局数字照 refs/spektra-macos-ui.md 实测，功能必须
+/// 指向安卓那套真实流程（导入 → 冲洗 → 导出），不许退回假滑杆。
 library;
 
 import 'package:camimg/desktop/desktop_shell.dart';
@@ -12,7 +12,6 @@ void main() {
     FilmCatalog.overrideForTest(null);
   });
 
-  /// 默认测试视窗是 800×600 的手机，装不下三栏；按实测桌面窗口设。
   Future<void> pumpShell(WidgetTester tester, {FilmCatalog? catalog}) async {
     tester.view.physicalSize = const Size(
       DesktopMetrics.windowWidth,
@@ -36,9 +35,9 @@ void main() {
       }
       return null;
     }
+
     expect(widthOf(DesktopMetrics.leftRail), DesktopMetrics.leftRail);
     expect(widthOf(DesktopMetrics.rightRail), DesktopMetrics.rightRail);
-    expect(widthOf(DesktopMetrics.topBar), null); // 顶栏用 height
     expect(
       sized.any((s) => s.height == DesktopMetrics.topBar),
       isTrue,
@@ -62,21 +61,16 @@ void main() {
     expect(DesktopMetrics.minWindowHeight, lessThan(DesktopMetrics.windowHeight));
   });
 
-  testWidgets('左栏有五个分组 tab 和可折叠参数节', (tester) async {
+  testWidgets('顶栏挂真实导入与导出入口，不是装饰按钮', (tester) async {
     await pumpShell(tester);
-
-    for (final label in ['MAIN', 'FILM', 'PRINT', 'ADVANCED']) {
-      expect(find.text(label), findsOneWidget);
-    }
-    for (final label in ['曝光', '白平衡', '颗粒']) {
-      expect(find.text(label), findsOneWidget);
-    }
-    // 默认展开两节，滑杆标签可见。
-    expect(find.text('胶片曝光'), findsOneWidget);
-    expect(find.text('色温'), findsOneWidget);
+    expect(find.text('导入照片'), findsOneWidget);
+    expect(find.text('导出'), findsOneWidget);
+    expect(find.text('图库'), findsOneWidget);
+    expect(find.text('冲洗'), findsOneWidget);
+    expect(find.text('编辑'), findsOneWidget);
   });
 
-  testWidgets('右栏用真实胶片目录并按筛选切换', (tester) async {
+  testWidgets('右栏用真实胶片目录并按筛选与搜索切换', (tester) async {
     final catalog = FilmCatalog([
       FilmStock(id: 'a', name: '测试胶片', shortName: 'TF', kind: 'colour negative',
           stage: 'filming', type: 'negative', swatch: '#808080'),
@@ -86,19 +80,22 @@ void main() {
     await pumpShell(tester, catalog: catalog);
 
     expect(find.text('2 个胶片'), findsOneWidget);
-    // 卡片名在右栏一次；选中的那支还会在画布状态行再出现一次。
-    expect(find.text('测试胶片'), findsNWidgets(2));
     expect(find.text('测试相纸'), findsOneWidget);
 
     await tester.tap(find.text('胶片'));
     await tester.pumpAndSettle();
     expect(find.text('1 个胶片'), findsOneWidget);
     expect(find.text('测试相纸'), findsNothing);
+
+    await tester.enterText(find.byType(TextField).last, '不存在的胶片');
+    await tester.pumpAndSettle();
+    expect(find.text('0 个胶片'), findsOneWidget);
   });
 
-  testWidgets('画布不加载引擎，只显示布局占位', (tester) async {
+  testWidgets('画布指向真实冲洗入口，不再写「只呈现布局」', (tester) async {
     await pumpShell(tester);
-    expect(find.text('把照片拖到这里'), findsOneWidget);
-    expect(find.textContaining('胶片渲染请在安卓设备上进行'), findsOneWidget);
+    expect(find.textContaining('从图库选择照片'), findsOneWidget);
+    expect(find.textContaining('直接冲洗'), findsOneWidget);
+    expect(find.text('把照片拖到这里'), findsNothing);
   });
 }

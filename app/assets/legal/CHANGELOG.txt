@@ -43,3 +43,20 @@ https://github.com/andreavolpato/spektrafilm 的 28 个 profile
     spektrafilm by Andrea Volpato
     https://github.com/andreavolpato/spektrafilm
     Licensed CC BY-SA 4.0
+
+---
+
+2026-12-08 — 改动方：CamImg（v1.3.67）
+---------------------------------------
+
+macOS 桌面版接入同一台显影引擎的 Metal 构建。以下二进制由仓库内
+`refs/spektra/main/engine` 当前源码用 `engine/build.sh dylib` 原样编译，
+本轮未改引擎源码，C ABI 与安卓版共用同一份 `spk_engine.h`：
+
+    app/macos/Runner/Resources/libspektralab_engine.dylib
+    app/assets/spektra/spektralab.metallib
+    app/assets/spektra/spektralab.metalar
+
+内核编译时带 `-fmetal-math-mode=safe -fmetal-math-fp32-functions=precise`，
+与上游 macOS 应用的构建参数一致。来源链不变：
+CamImg → SpektraLab（GPL-3.0-or-later）→ spektrafilm（CC BY-SA 4.0）。
