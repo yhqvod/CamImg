@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 暴露给系统分享面板的目录。
+
+  只放 app 自己写出来的东西：分享用的临时成品在 cache/share/，
+  相框成品、模板、logo 在 files/ 下。不要把整个外部存储挂进来——
+  那等于把用户相册里的所有照片都开了个后门。
+-->
+<paths>
+    <cache-path name="share" path="share/" />
+    <files-path name="files" path="." />
+</paths>

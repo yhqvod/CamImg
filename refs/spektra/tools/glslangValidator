@@ -1,0 +1,16 @@
+#!/bin/sh
+# glslangValidator-compatible shim over the NDK's glslc.
+# CMake calls: glslangValidator -V --target-env vulkan1.0 -I<dir> -o out.spv in.comp
+GLSLC="${GLSLC:-$HOME/Library/Android/sdk/ndk/28.2.13676358/shader-tools/darwin-x86_64/glslc}"
+args=""
+skip=0
+for a in "$@"; do
+  if [ "$skip" = "1" ]; then skip=0; continue; fi
+  case "$a" in
+    -V) ;;
+    --target-env) skip=1 ;;
+    vulkan1.*) args="$args --target-env=$a" ;;
+    *) args="$args $a" ;;
+  esac
+done
+exec "$GLSLC" $args

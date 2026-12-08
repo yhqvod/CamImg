@@ -1,0 +1,45 @@
+spektrafilm profile 改动记录 / CHANGELOG
+========================================
+
+本文件随 `LICENSE-SPEKTRAFILM.txt` 一起分发。上游要求：改过 profile 或 LUT 就要
+把它们与许可一起用一份 CHANGELOG 说明改了什么、谁改的。
+
+范围：`app/assets/spektra/profiles/` 里来自
+https://github.com/andreavolpato/spektrafilm 的 28 个 profile
+（对应上游 `src/spektrafilm/data/profiles/`）。
+
+---
+
+2026-12（记录整理日：2026-12-08）— 改动方：SpektraLab（上游移植侧），非 CamImg
+--------------------------------------------------------------------------------
+
+**20 个 profile 与上游逐字节一致，未改动。** 剩下 8 个只在 `data` 下多出一个键
+`edr_tone_map`（Ultra HDR 用的色调映射表），**所有原有数值一律未动**——这一点由
+`scripts/verify_spektrafilm.py` 逐叶子比对守着，改错或抄旧版本都会报错退出。
+
+被改动的 8 个（全是相纸）：
+
+    fujifilm_crystal_archive_typeii.json
+    kodak_2383.json
+    kodak_2393.json
+    kodak_ektacolor_edge.json
+    kodak_endura_premier.json
+    kodak_portra_endura.json
+    kodak_supra_endura.json
+    kodak_ultra_endura.json
+
+改动内容：在 `data.edr_tone_map` 处追加一张 Ultra HDR 增益用的映射表。相纸原本的
+光谱、密度、曲线数据未改。
+
+按上游建议的署名格式，这 8 个应标注为：
+
+    Derived from spektrafilm by Andrea Volpato
+    https://github.com/andreavolpato/spektrafilm
+    Licensed CC BY-SA 4.0
+    Modified by SpektraLab (edr_tone_map added).
+
+其余 20 个：
+
+    spektrafilm by Andrea Volpato
+    https://github.com/andreavolpato/spektrafilm
+    Licensed CC BY-SA 4.0

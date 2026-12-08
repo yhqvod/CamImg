@@ -1,0 +1,74 @@
+# CamImg — 哪些东西不进 git，以及为什么
+#
+# 原则：**能从上游重新拉到的、能重新构建出来的、带本机信息的**，都不进仓库。
+# 进仓库的是：源码、资源、文档、合规文件、以及三个校验脚本要用的最小快照。
+
+# ---------- macOS 噪音 ----------
+.DS_Store
+
+# ---------- WorkBuddy 本地产物 ----------
+# 含本机绝对路径与会话记录，不该出现在公开仓库里。
+.workbuddy/
+
+# ---------- 发布产物 ----------
+# APK 单个 135 MB，超过 GitHub 单文件 100 MB 上限；发布走 GitHub Releases
+# 或本地 dist/（`dist/` 仍在磁盘上，只是不跟踪）。
+dist/
+
+# ---------- Flutter / Dart ----------
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/coverage/
+app/.idea/
+app/*.iml
+
+# ---------- Android / Gradle ----------
+app/android/.gradle/
+app/android/local.properties
+app/android/build/
+app/android/app/build/
+app/android/key.properties
+*.jks
+*.keystore
+
+# ---------- iOS ----------
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/Flutter/ephemeral/
+
+# ---------- 上游存档 1：spektrafilm 完整仓库 ----------
+# 88 MB（含 331 个提交的历史与桌面 GUI 截图）。只有
+# scripts/spektrafilm_audit.py 需要它（它要读提交历史），用
+#   ./scripts/fetch_upstream.sh
+# 拉。对账要用的 28 个 profile 与许可原文已随
+# refs/spektrafilm-snapshot/ 提交，干净克隆也能跑 verify 与 license_check。
+refs/spektrafilm-upstream/
+
+# ---------- 上游存档 2：SpektraLab / SpektraLab-Android 的克隆 ----------
+# 两个上游克隆自带的 `.git` 被挪到了 refs/.upstream-git/（90 MB 历史）。
+# 原因：git 不让你把「含 .git 的目录」当普通文件提交，而引擎源码必须在仓库里
+# （GPL-3.0 §6 的完整对应源代码）。挪走之后原树就是普通文件，可以逐字节发布；
+# 想比对改动仍然可以：
+#   git --git-dir=refs/.upstream-git/spektra-main.git \
+#       --work-tree=refs/spektra/main status
+refs/.upstream-git/
+refs/spektra/build/
+refs/spektra/main/app/
+refs/spektra/main/desktop/
+refs/spektra/main/modern_UI/
+refs/spektra/main/screenshots/
+refs/spektra/main/windows_UI/
+# 引擎的数据文件（resources/ 23 MB、resources_product/ 11 MB）不重复提交：
+# 同一批字节已经以 app/assets/spektra/ 的形式进包，上游也可随时取。
+# 源码（src/、含 shaders）、third_party、CMakeLists、tests、tools 都在仓库里。
+refs/spektra/main/engine/resources/
+refs/spektra/main/engine/resources_product/
+refs/spektra/main/engine/performance/
+refs/spektra/main/engine/minilab-coverage/
+refs/spektra/android/app/
+refs/spektra/android/.github/
+refs/spektra/android/gradle/
+refs/spektra/android/gradlew
+refs/spektra/android/gradlew.bat

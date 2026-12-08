@@ -1,0 +1,37 @@
+{
+  "upstream": "https://github.com/andreavolpato/spektrafilm",
+  "baseline_commit": "6ec371b25bf9bc68c030a11a20781c6dcaca8627",
+  "baseline_date": "2026-05-31",
+  "baseline_subject": "fix: black level of jzazbz/cam16ucs gamut compress",
+  "baseline_version": "0.3.3 (v0.3.3 标签 2026-06-06；pyproject 已写 0.3.4)",
+  "engine": {
+    "repo": "https://github.com/SAINTTaiYi/SpektraLab-Android",
+    "drop": "assist/vulkan-engine-1.3.4",
+    "commit": "445e314",
+    "local_copy": "refs/spektra",
+    "note": "SpektraLab 1.3.4 的 C++/Vulkan 移植，源自上游 spektrafilm 的 C++/Metal 引擎"
+  },
+  "evidence": [
+    {
+      "what": "输出色域压缩的黑位修正（6ec371b 把两侧 Reinhard 改成单侧、锚在黑位）",
+      "where": "refs/spektra/main/engine/src/shaders/vulkan/spk_cam16ucs_compress.comp",
+      "how": "着色器里只有 `if (Ln > lc_threshold)` 一支，低侧直接放行"
+    },
+    {
+      "what": "光谱上采样改用 CAT16（eac6b85）",
+      "where": "refs/spektra/main/engine/src/core/hanatos.cpp:209",
+      "how": "`colour.matrix_RGB_to_XYZ(color_space, xy, \"CAT16\", ...)`"
+    },
+    {
+      "what": "印刷曲线 morph + 显影疲劳（a7f0f9a / 8a6d8dd）",
+      "where": "refs/spektra/main/engine/src/core/curves.cpp:187-223",
+      "how": "`morph.developer_exhaustion` 及其「共同水平位移，不动中灰」处理"
+    },
+    {
+      "what": "输出色域压缩的默认算法是 cam16ucs（6deeec3 才把上游默认从 oklch 改过来）",
+      "where": "refs/spektra/main/engine/src/core/params.hpp:487-493",
+      "how": "`GamutCompressSpec::output_default()` 里 `s.algorithm = \"cam16ucs\"`"
+    }
+  ],
+  "notes": "基线不是「上游某个 release」，而是引擎模型层最后一次与上游像素相关的提交。之后的新提交由 scripts/spektrafilm_audit.py 巡检：模型类提交引入了引擎里没有的符号就红。"
+}

@@ -1,0 +1,66 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -euo pipefail
+ROOT="$HOME/SpektraLab-apk"
+SDK="$HOME/Android/Sdk"
+STAGE="$ROOT/app/build/apk"
+OUT="$ROOT/app/build/SpektraLab-debug.apk"
+TMP="$ROOT/app/build/SpektraLab-complete.apk"
+cp "$ROOT/app/src/main/AndroidManifest.xml" "$STAGE/AndroidManifest.xml"
+
+# The staging tree keeps its own copies of res/ and assets/, and that has now
+# cost two releases: a shader that only reached one of them, and a theme that
+# stayed black under a paper-coloured app. Sync from source every time.
+# **The English tables ship even on a fresh clone.** `app/src/main/assets/` is
+# gitignored, so the canonical copy lives in `tools/i18n/` and is installed here.
+mkdir -p "$ROOT/app/src/main/assets/i18n"
+if [ -f "$ROOT/tools/i18n/en.tsv" ]; then
+    cp "$ROOT/tools/i18n/en.tsv" "$ROOT/tools/i18n/phrases.tsv" "$ROOT/app/src/main/assets/i18n/"
+fi
+cp -a "$ROOT/app/src/main/res/." "$STAGE/res/"
+cp -a "$ROOT/app/src/main/assets/." "$STAGE/assets/"
+cd "$STAGE"
+aapt package -f -m -M AndroidManifest.xml -S res -A assets -I "$SDK/platforms/android-36/android.jar" -F "$OUT" >/dev/null
+python3 - <<'PY'
+from pathlib import Path
+import zipfile, os
+root=Path.home()/'SpektraLab-apk'
+src=root/'app/build/SpektraLab-debug.apk'
+out=root/'app/build/SpektraLab-complete.apk'
+lib=root/'app/build/apk/lib/arm64-v8a'
+with zipfile.ZipFile(src) as a, zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
+    skipped = 0
+    for i in a.infolist():
+        if i.filename=='classes.dex': continue
+        # Two 7.4 MB .cube tables for a DI view this app has no path to: the
+        # JNI never calls spk_export_di / spk_render_digital_intermediate, and
+        # the engine opens them lazily by name. 3.3 MB compressed, 18% of the
+        # download, for a screen no one can reach. Dropped.
+        if i.filename.startswith('assets/resources/DI/'):
+            skipped += 1
+            continue
+        z.writestr(i,a.read(i.filename))
+    if skipped:
+        print('skip DI tables:', skipped)
+    z.write(root/'app/build/dex/classes.dex','classes.dex')
+    for f in sorted(lib.iterdir()):
+        if f.is_file():
+            print('pack',f.name,f.stat().st_size)
+            z.write(f,'lib/arm64-v8a/'+f.name)
+PY
+# v1 as well as v2/v3: apksigner skips JAR signing at minSdk 24 by default,
+# and a few OEM installers still refuse a v2-only package.
+apksigner sign --ks "$ROOT/debug.keystore" --ks-pass pass:android --key-pass pass:android \
+  --ks-key-alias androiddebugkey --v1-signing-enabled true "$TMP"
+# A library that cannot load is E-9000 on every device, and it is invisible in
+# the build log: the .so is present, its DT_NEEDED just names a file the APK
+# does not carry. Check the closure before the file is allowed to leave.
+python3 "$ROOT/app/build/check-libs.py" "$STAGE/lib/arm64-v8a"
+cp "$TMP" /sdcard/Download/SpektraLab-dev.apk
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile('/sdcard/Download/SpektraLab-dev.apk') as z:
+    print('APK native entries:')
+    for n in z.namelist():
+        if n.endswith('.so') or n=='classes.dex':
+            print(n,z.getinfo(n).file_size)
+PY
