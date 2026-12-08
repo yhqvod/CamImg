@@ -21,6 +21,7 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		AA0000000000000000000006 /* camimg-sftp in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* camimg-sftp */; };
 		AA0000000000000000000002 /* DesktopChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* DesktopChannels.swift */; };
 		AA0000000000000000000004 /* libspektralab_engine.dylib in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* libspektralab_engine.dylib */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
@@ -65,6 +66,7 @@
 /* Begin PBXFileReference section */
 		AA0000000000000000000001 /* DesktopChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopChannels.swift; sourceTree = "<group>"; };
 		AA0000000000000000000003 /* libspektralab_engine.dylib */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.dylib"; path = "Runner/Resources/libspektralab_engine.dylib"; sourceTree = "<group>"; };
+		AA0000000000000000000005 /* camimg-sftp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = "Runner/Resources/camimg-sftp"; sourceTree = "<group>"; };
 		0215FF4AF19E2B69C13187F9 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
@@ -166,6 +168,7 @@
 				33CC10F42044A3C60003C045 /* MainMenu.xib */,
 				33CC10F72044A3C60003C045 /* Info.plist */,
 				AA0000000000000000000003 /* libspektralab_engine.dylib */,
+				AA0000000000000000000005 /* camimg-sftp */,
 			);
 			name = Resources;
 			path = ..;
@@ -312,6 +315,7 @@
 				33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */,
 				33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */,
 				AA0000000000000000000004 /* libspektralab_engine.dylib in Resources */,
+				AA0000000000000000000006 /* camimg-sftp in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

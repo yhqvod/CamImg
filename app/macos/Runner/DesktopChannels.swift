@@ -1,6 +1,9 @@
 import Cocoa
 import FlutterMacOS
 import UniformTypeIdentifiers
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// macOS 上对应安卓 MainActivity 里的文件/相册/接收通道。
 ///
@@ -63,8 +66,16 @@ enum DesktopChannels {
     sftp.setMethodCallHandler { call, result in
       switch call.method {
       case "getIncomingDir": result(Self.incomingDir.path);
-      case "isRunning": result(false);
-      case "status": result([:]);
+      case "start":
+        let args = call.arguments as? [String: Any] ?? [:]
+        result(Self.startSftp(
+          port: args["port"] as? Int ?? 2222,
+          username: args["username"] as? String ?? "camimg",
+          password: args["password"] as? String ?? "camimg"))
+      case "stop": Self.stopSftp(); result(nil)
+      case "isRunning": result(Self.sftpProcess?.isRunning ?? false)
+      case "status": result(Self.sftpStatus())
+      case "requestNotificationPermission": result(nil)
       default: result(FlutterMethodNotImplemented)
       }
     }
@@ -77,6 +88,94 @@ enum DesktopChannels {
     }
   }
 
+  // MARK: - 相机接收（SFTP 服务端）
+
+  private static var sftpProcess: Process?
+  private static var sftpPort: Int = 2222
+  private static var sftpUser = "camimg"
+  private static var sftpPass = "camimg"
+
+  /// 本机内网 IP：与手机端一样展示给用户在相机上填。
+  private static func primaryIP() -> String {
+    var addresses = [String]()
+    var ifaddr: UnsafeMutablePointer<ifaddrs>?
+    if getifaddrs(&ifaddr) == 0, let first = ifaddr {
+      var ptr: UnsafeMutablePointer<ifaddrs>? = first
+      while let cur = ptr {
+        let flags = Int32(cur.pointee.ifa_flags)
+        let addr = cur.pointee.ifa_addr.pointee
+        if flags & (IFF_UP | IFF_RUNNING) == (IFF_UP | IFF_RUNNING), addr.sa_family == sa_family_t(AF_INET) {
+          var host = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+          var sin = addr
+          inet_ntop(AF_INET, &sin, &host, socklen_t(INET_ADDRSTRLEN))
+          let ip = String(cString: host)
+          if ip != "127.0.0.1" { addresses.append(ip) }
+        }
+        ptr = cur.pointee.ifa_next
+      }
+      freeifaddrs(first)
+    }
+    return addresses.first ?? "127.0.0.1"
+  }
+
+  static func startSftp(port: Int, username: String, password: String) -> [String: Any] {
+    stopSftp()
+    guard let bin = Bundle.main.url(forResource: "camimg-sftp", withExtension: nil) else {
+      return ["error": "SFTP 服务端组件缺失"]
+    }
+    ensure(incomingDir)
+    // host key 必须放容器可写目录：Pictures 在沙箱下只许用户选中的文件，
+    // 直接写会被拒（operation not permitted）。
+    let hostKey = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("sftp_hostkey", isDirectory: false)
+    let p = Process()
+    p.executableURL = bin
+    p.arguments = [
+      "-port", "\(port)", "-root", incomingDir.path,
+      "-user", username, "-pass", password, "-hostkey", hostKey.path,
+    ]
+    let pipe = Pipe()
+    p.standardOutput = pipe
+    p.standardError = pipe
+    do { try p.run() } catch {
+      return ["error": "SFTP 启动失败：\(error.localizedDescription)"]
+    }
+    sftpProcess = p
+    sftpPort = port
+    sftpUser = username
+    sftpPass = password
+    // 给服务 200ms 绑定端口；失败则进程已退出。
+    usleep(200_000)
+    guard p.isRunning else {
+      let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      let msg = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      log("SFTP EXIT stderr=\(msg)")
+      return ["error": "SFTP 启动失败：\(msg.isEmpty ? "端口可能被占用" : msg)"]
+    }
+    log("SFTP started port=\(port) root=\(incomingDir.path)")
+    return [
+      "ip": primaryIP(), "port": port,
+      "username": username, "password": password,
+      "incomingDir": incomingDir.path, "running": true,
+    ]
+  }
+
+  static func stopSftp() {
+    guard let p = sftpProcess else { return }
+    if p.isRunning { p.terminate() }
+    sftpProcess = nil
+    log("SFTP stopped")
+  }
+
+  static func sftpStatus() -> [String: Any] {
+    guard let p = sftpProcess, p.isRunning else { return [:] }
+    return [
+      "ip": primaryIP(), "port": sftpPort,
+      "username": sftpUser, "password": sftpPass,
+      "incomingDir": incomingDir.path, "running": true,
+    ]
+  }
+
   // MARK: - 目录
 
   private static var appRoot: URL {
@@ -84,8 +183,11 @@ enum DesktopChannels {
       .appendingPathComponent("Pictures/CamImg", isDirectory: true)
   }
 
+  /// 相机推图的落盘点。必须放容器可写区：沙箱子进程（camimg-sftp）
+  /// 继承主 App 的 sandbox profile，写 Pictures/CamImg/incoming 会 permission denied。
   private static var incomingDir: URL {
-    appRoot.appendingPathComponent("incoming", isDirectory: true)
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("CamImg/incoming", isDirectory: true)
   }
 
   private static var cacheDir: URL {
@@ -125,14 +227,23 @@ enum DesktopChannels {
         // 沙箱下 NSOpenPanel 返回的是 security-scoped URL：不先取得访问权限，
         // copyItem 会报「文件不存在」（用户明明在面板里选到了它）。
         let scoped = url.startAccessingSecurityScopedResource()
+        log("IMPORT url=\(url.path) scoped=\(scoped) exists=\(FileManager.default.fileExists(atPath: url.path)) readable=\(FileManager.default.isReadableFile(atPath: url.path))")
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let name = Self.uniqueName(url.lastPathComponent, in: target)
         do {
           try FileManager.default.copyItem(at: url, to: target.appendingPathComponent(name))
           imported.append(["name": name])
         } catch {
-          log("IMPORT copy failed \(url.lastPathComponent): \(error.localizedDescription)")
-          skipped.append("\(url.lastPathComponent): \(error.localizedDescription)")
+          let reason: String
+          if !FileManager.default.fileExists(atPath: url.path) {
+            reason = "文件不可读（可能是云端占位或已被移走）"
+          } else if !FileManager.default.isReadableFile(atPath: url.path) {
+            reason = "没有读取权限"
+          } else {
+            reason = error.localizedDescription
+          }
+          log("IMPORT copy failed \(url.path): \(reason)")
+          skipped.append("\(url.lastPathComponent): \(reason)")
         }
       }
       result(["imported": imported, "skipped": skipped, "heifBlocked": 0])

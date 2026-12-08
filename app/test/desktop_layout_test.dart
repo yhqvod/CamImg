@@ -143,6 +143,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('桌面保留手机端相机接收页签，点击走真实 sftp 通道', (tester) async {
+    final calls = <String>[];
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final sftp = MethodChannel('com.camimg.camimg/sftp');
+    sftp.setMockMethodCallHandler((call) async {
+      calls.add(call.method);
+      switch (call.method) {
+        case 'getIncomingDir': return '/tmp/camimg-incoming';
+        case 'status': return <String, dynamic>{};
+        case 'isRunning': return false;
+        default: return null;
+      }
+    });
+    addTearDown(() => sftp.setMockMethodCallHandler(null));
+
+    await pumpShell(tester);
+    expect(find.text('接收'), findsOneWidget,
+        reason: '手机上的「相机 WiFi 传图」必须在桌面也有一席之地');
+    await tester.tap(find.text('接收'));
+    await tester.pump();
+    expect(calls, contains('status'),
+        reason: '接收页必须查询真实服务器状态，不能是静态假卡片');
+  });
+
   testWidgets('画布指向真实冲洗入口，不再写「只呈现布局」', (tester) async {
     await pumpShell(tester);
     expect(find.textContaining('从图库选择照片'), findsOneWidget);

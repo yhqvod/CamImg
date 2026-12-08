@@ -22,6 +22,7 @@ GPL-3.0 §5 要求分发修改版时注明改动。这份文件就是那份说�
 | 2026-11-23 | `app/assets/spektra/vulkan/*.spv` | 由引擎 `src/shaders/vulkan/*.comp` 编译；着色器源码未改 | 否 |
 | 2026-12-08 | `scripts/spektrafilm_audit.py` | 上游追新巡检（工具，不随包分发） | 否 |
 | 2026-12-08 | `app/macos/Runner/Resources/libspektralab_engine.dylib`、`app/assets/spektra/spektralab.metallib`、`spektralab.metalar` | 用 `engine/build.sh dylib` 从仓库内当前引擎源码编译的 macOS Metal 构建；源码未改，内核沿用上游的 safe-math 编译参数 | 否（编译产物，与安卓 Vulkan 构建同源） |
+| 2026-12-08 | `tools/camimg-sftp/`（Go 源码 + 构建脚本）、`app/macos/Runner/Resources/camimg-sftp`（二进制） | 本项目原创的 macOS SFTP 接收服务，把安卓端的相机 WiFi 传图能力搬到桌面；依赖 `golang.org/x/crypto/ssh`（BSD-3-Clause）与 `github.com/pkg/sftp`（BSD-2-Clause），梆定版本见 `go.sum` | 否（只负责把相机推来的文件落盘，不改像素） |
 
 ## 引擎行为改动
 

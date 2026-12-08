@@ -17,6 +17,7 @@ import '../film/film_params.dart';
 import '../models/photo.dart';
 import '../pages/edit_page.dart';
 import '../pages/gallery_page.dart';
+import '../pages/receive_page.dart';
 import '../services/gallery_service.dart';
 import '../services/media_bridge.dart';
 import '../services/sftp_service.dart';
@@ -52,7 +53,7 @@ class DesktopShell extends StatefulWidget {
 class _DesktopShellState extends State<DesktopShell> {
   final FilmDeveloper _dev = FilmDeveloper();
 
-  int _tab = 1; // 0 图库 / 1 冲洗 / 2 编辑
+  int _tab = 1; // 0 图库 / 1 冲洗 / 2 编辑 / 3 接收（相机 WiFi 传图）
   String _stockFilter = 'all';
   String _search = '';
   String _section = 'main';
@@ -247,6 +248,7 @@ class _DesktopShellState extends State<DesktopShell> {
                             2 => _photo == null
                                 ? _empty(t, '先在图库里选一张照片')
                                 : EditPage(photo: _photo!),
+                            3 => const ReceivePage(),
                             _ => _canvas(t),
                           },
                         ),
@@ -288,10 +290,12 @@ class _DesktopShellState extends State<DesktopShell> {
           Center(
             child: _segments(
               t,
-              items: const ['图库', '冲洗', '编辑'],
-              active: switch (_tab) { 0 => '图库', 1 => '冲洗', _ => '编辑' },
+              items: const ['图库', '接收', '冲洗', '编辑'],
+              active: switch (_tab) {
+                0 => '图库', 1 => '冲洗', 2 => '编辑', _ => '接收'
+              },
               onTap: (label) => setState(() => _tab = switch (label) {
-                    '图库' => 0, '冲洗' => 1, _ => 2,
+                    '图库' => 0, '接收' => 3, '冲洗' => 1, _ => 2,
                   }),
             ),
           ),
