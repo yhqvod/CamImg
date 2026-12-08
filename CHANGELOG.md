@@ -9,6 +9,18 @@
 
 ---
 
+## 1.3.66（2026-12-08）：新增 macOS 桌面版布局
+
+| 平台 | 内容 |
+|---|---|
+| macOS（新） | `app/macos/` 目标 + 独立入口 `lib/main_macos.dart`；`lib/desktop/desktop_shell.dart` 三栏布局（左参数 / 中画布 / 右胶片网格），规格逐像素量自 SpektraLab macOS 与 spektrafilm GUI，见 `refs/spektra-macos-ui.md` |
+| 判据 | `test/desktop_layout_test.dart` 5 条钉住实测尺寸与交互；改一个数字即变红（已验） |
+| 边界 | 桌面版只呈现布局与参数交互，**不加载 aarch64 引擎、不做胶片渲染**；渲染仍只在安卓设备 |
+
+构建：`flutter build macos --debug -t lib/main_macos.dart`（Flutter 3.44.8 + Xcode 27.2；Podfile 里把 Flutter 写死的 10.15 覆盖到 12.0）。
+
+---
+
 ## 未发版（2026-12-08）：仓库初始化 + 合规收口
 
 - **首次纳入 git**：仓库 <https://github.com/yhqvod/CamImg>，分支 `main`，首个提交 `961bd79`，

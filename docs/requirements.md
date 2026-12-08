@@ -9296,3 +9296,52 @@ README / subreddit / 去掉 GUI 的 preview 分辨率上限。逐条对照与四
   经用户确认后已 **转为 public**，并用**匿名**方式验过：仓库页 200、`CHANGELOG.md` 200、
   `refs/spektra/main/engine/src/gpu/vulkan_gpu.cpp` 的原文直接读得到。
   （`raw.githubusercontent.com` 在本机网络上取不到，改用 api.github.com 的 raw 媒体类型验证同一件事。）
+
+---
+
+## 第 N 轮（2026-12-08）：Mac 桌面版 UI 布局
+
+### 诉求
+
+「现在我要你重构 Mac 版本的 UI 布局，参考 spektrafilm 和 spektralab」
+
+### 先查证：CamImg 没有 Mac 版
+
+`app/` 下只有 `android/`、`ios/`，没有 `macos/`。经确认，用户要的是**新建 Flutter macOS 目标**，
+而不是改参考项目。参考有两份，形态不同：
+
+- `refs/spektra/main/screenshots/Screenshot_v2.png`：SpektraLab 的 **macOS 桌面版**，3216×2324（2 倍图），
+  三栏布局（左参数 370 逻辑点 / 中画布 584 / 右胶片网格 498），顶栏 42、深色底 `#1a1d22`。
+- `refs/spektrafilm-upstream/img/readme/gui_screenshot.png`：spektrafilm 的 napari GUI，1920×1200（1 倍），
+  两栏（左预览 1349 / 右参数 501），参数按 `MAIN/FILM/PRINT/ADVANCED/CONFIG` 分组、可折叠节组织。
+
+全部数字由 PIL 逐像素扫描得出，写在 `refs/spektra-macos-ui.md`；截图存证在 `refs/spektra-macos/`。
+**没有把任何一张当手机版**——上一轮的教训已经记在一票否决里。
+
+### 实现
+
+- `app/macos/`：Flutter 目标。`Podfile` 里补 `post_install` 把 Flutter 3.44 podhelper 写死的
+  `MACOSX_DEPLOYMENT_TARGET=10.15` 覆盖到 12.0（Xcode 27 只接受 12.0 起）。
+  `MainFlutterWindow.swift` 设初始 1496×1050、最小 1100×720，并居中。
+- `app/lib/main_macos.dart`：独立入口，构建时 `-t` 指定；**不改 `main.dart`**，手机端测试完全不受影响。
+  主题沿用 `AppState`，桌面壳内部固定 `forBrightness(dark)`（两份参考都是深色工作台），
+  且不写回手机端共享偏好。
+- `app/lib/desktop/desktop_shell.dart`：三栏布局。左栏＝直方图 + 选中胶片 + 分组 tab + 折叠参数节
+  （组织方式取自 spektrafilm）；中栏＝相纸白边占位画布 + 底部状态行；右栏＝真实 `FilmCatalog`
+  130 张卡片 3 列网格 + 全部/胶片/相纸筛选。窄窗口按比例缩两侧栏、画布保底 240。
+- **边界**：桌面版不加载 aarch64 的 `.so`、不调用引擎渲染。画布明写「桌面版只呈现布局」。
+  真渲染回归仍只在安卓设备上做。
+
+### 验收
+
+- `flutter build macos --debug -t lib/main_macos.dart` 成功；真机窗口截图三栏完整、深色、**无黄黑溢出条**。
+- 第一版截图暴露过问题：默认 storyboard 窗口 689×606，装不下 370+498 两栏 → 黄黑溢出条。
+  修法是初始窗口尺寸 + `LayoutBuilder` 按比例收缩两侧栏（不是把尺寸改小凑合）。
+- `flutter test test/desktop_layout_test.dart` 5 条全绿；验红：把 `leftRail` 从 370 改成 360，
+  「三栏宽度」立刻红（Expected 370 / Actual 360.0），复原后绿。
+- 全量 `flutter test` 与 `flutter analyze` 见本轮收尾记录。
+
+### 下一轮候选
+
+桌面端接真渲染（需要 x86_64/arm64 的引擎 .so 或走宿主服务），以及照片导入、导出对话框。
+本轮只做布局，不假装能渲染。

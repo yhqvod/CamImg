@@ -38,6 +38,17 @@ app/ios/Pods/
 app/ios/.symlinks/
 app/ios/Flutter/ephemeral/
 
+# ---------- macOS ----------
+# 与 iOS 同理：Pod 依赖、Flutter 生成的 xcconfig / 插件注册表都能由
+# pod install + flutter build 重建，不进仓库。
+app/macos/Pods/
+app/macos/Flutter/ephemeral/
+app/macos/Flutter/Flutter-*.xcconfig
+app/macos/Flutter/GeneratedPluginRegistrant.swift
+app/macos/Runner.xcworkspace/xcuserdata/
+app/macos/Runner.xcodeproj/xcuserdata/
+app/macos/Runner.xcodeproj/project.xcworkspace/xcuserdata/
+
 # ---------- 上游存档 1：spektrafilm 完整仓库 ----------
 # 88 MB（含 331 个提交的历史与桌面 GUI 截图）。只有
 # scripts/spektrafilm_audit.py 需要它（它要读提交历史），用

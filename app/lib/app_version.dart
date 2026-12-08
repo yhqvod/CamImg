@@ -7,10 +7,10 @@
 ///
 /// 版本规则沿用项目约定：`1.3.NN`，末段恒两位、每轮 +1、不进位；
 /// `build` 每打包一次 +1（对应 Android versionCode）。
-const String kAppVersion = '1.3.65';
+const String kAppVersion = '1.3.66';
 
-/// 打包序号，对应 `pubspec.yaml` 里 `version: 1.3.65+95` 加号后面那个数。
-const int kAppBuild = 95;
+/// 打包序号，对应 `pubspec.yaml` 里 `version: 1.3.66+96` 加号后面那个数。
+const int kAppBuild = 96;
 
 /// 展示用：`v1.3.41 (57)`。
 String get kAppVersionLabel => 'v$kAppVersion ($kAppBuild)';

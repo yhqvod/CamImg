@@ -1,0 +1,38 @@
+platform :osx, '12.0'
+
+# Flutter 的 macOS 插件会由 pub get 生成的 .flutter-plugins-dependencies 注入。
+# 这个文件只负责把 pod 装到 Runner target 上；没有插件时 pod install 仍是空操作。
+def flutter_root
+  generated_xcode_build_settings_path = File.expand_path(
+    File.join('..', 'Flutter', 'ephemeral', 'Flutter-Generated.xcconfig'), __FILE__
+  )
+  raise '#flutter_root called before Flutter-Generated.xcconfig was generated' unless File.exist?(generated_xcode_build_settings_path)
+
+  File.foreach(generated_xcode_build_settings_path).each do |line|
+    matches = line.match(/FLUTTER_ROOT\=(.*)/)
+    return matches[1].strip if matches
+  end
+  raise 'FLUTTER_ROOT not found in Flutter-Generated.xcconfig'
+end
+
+require File.expand_path(File.join(flutter_root, 'packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+
+flutter_macos_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+  use_modular_headers!
+
+  flutter_install_all_macos_pods File.dirname(File.realpath(__FILE__))
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_macos_build_settings(target)
+    # Flutter 3.44 的 podhelper 把 FlutterMacOS pod 写死在 10.15；Xcode 27
+    # 只接受 12.0 起。逐 target 覆盖，避免动 SDK。
+    target.build_configurations.each do |config|
+      config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '12.0'
+    end
+  end
+end
