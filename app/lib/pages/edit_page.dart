@@ -83,7 +83,12 @@ typedef _Module = EditModule;
 /// 编辑页：Lightroom 手机版风格的全功能非破坏性工作区。
 class EditPage extends StatefulWidget {
   final Photo photo;
-  const EditPage({super.key, required this.photo});
+
+  /// 桌面壳把本页当工作区子页嵌入，没有外层 Navigator 可 pop。
+  /// 传了就回调它（切回图库），手机端不传仍走原来的 Navigator.pop。
+  final VoidCallback? onBack;
+
+  const EditPage({super.key, required this.photo, this.onBack});
 
   @override
   State<EditPage> createState() => _EditPageState();
@@ -2072,7 +2077,12 @@ class _EditPageState extends State<EditPage> {
             constraints: const BoxConstraints(minWidth: 32),
             onPressed: () async {
               await _flushSave();
-              if (mounted) Navigator.pop(context, true);
+              if (!mounted) return;
+              if (widget.onBack != null) {
+                widget.onBack!();
+              } else {
+                Navigator.pop(context, true);
+              }
             },
           ),
           Expanded(
