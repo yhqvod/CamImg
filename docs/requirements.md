@@ -9292,5 +9292,7 @@ README / subreddit / 去掉 GUI 的 preview 分辨率上限。逐条对照与四
 - `python3 scripts/verify_spektrafilm.py` → 28/130、问题 0；把上游完整克隆移走后再跑，
   输出「上游数据来源：refs/spektrafilm-snapshot」，结论相同（已验）。
 - `flutter test` **1308 全绿**；`analyze` 无新增问题。
-- 待办（需要用户定）：**仓库目前是 private**。私有仓库不满足 GPL §6 的「能拿到源码」，
-  分发 APK 之前必须公开，或改成随包附源码归档。
+- 仓库原本是 **private**（用户建的时候默认私有）——私有仓库不满足 GPL §6「让接收方拿到源码」。
+  经用户确认后已 **转为 public**，并用**匿名**方式验过：仓库页 200、`CHANGELOG.md` 200、
+  `refs/spektra/main/engine/src/gpu/vulkan_gpu.cpp` 的原文直接读得到。
+  （`raw.githubusercontent.com` 在本机网络上取不到，改用 api.github.com 的 raw 媒体类型验证同一件事。）
