@@ -88,21 +88,24 @@ class EditPage extends StatefulWidget {
   /// 传了就回调它（切回图库），手机端不传仍走原来的 Navigator.pop。
   final VoidCallback? onBack;
 
-  /// 桌面端用 Lightroom 式布局：参数面板挂在右侧竖栏，预览区吃满整个高度。
+  /// 桌面端用 Lightroom 式布局：左侧导航器/预设/历史、中央大预览、
+  /// 右侧直方图 + 可折叠调整组，底部胶片条由桌面壳提供。
   ///
-  /// 手机端不传（false），仍是「预览在上、面板在下」的竖屏布局——那一套
-  /// 面板按可用高度 6/10 撑开，放进桌面宽窗口会把预览压到三百多像素，
-  /// 竖版照片尤其小。这里只换位置，面板内容、模块栏、交互全部复用。
-  final bool desktopPanelSide;
+  /// 手机端不传（false），仍是「预览在上、面板在下」的竖屏布局。
+  /// 面板内容、调整逻辑、浮层交互全部复用，只换摆放方式。
+  final bool lightroom;
 
-  /// 桌面右侧参数栏宽度（Lightroom 式）。手机端用不到。
+  /// 桌面右侧调整栏宽度。手机端用不到。
   static const double desktopPanelWidth = 330;
+
+  /// 桌面左侧导航器栏宽度。240 让预设网格能排两列且文字不被挤断。
+  static const double desktopNavWidth = 240;
 
   const EditPage({
     super.key,
     required this.photo,
     this.onBack,
-    this.desktopPanelSide = false,
+    this.lightroom = false,
   });
 
   @override
@@ -2047,33 +2050,23 @@ class _EditPageState extends State<EditPage> {
           child: themedSurface(
             child: LayoutBuilder(
               builder: (context, constraints) {
+                // 桌面 Lightroom 骨架：左右折叠面板 + 中央大预览。
+                // 顶部仍用手机那一条（返回/撤销/直方图/原图/导出），底部
+                // 模块栏和参数面板都不画——它们变成左右栏里的折叠组。
+                if (widget.lightroom) return _buildLightroomBody();
                 // 人像面板按内容收（见 [_portraitPanelHeight]），
                 // 其它模块仍按 6/10 撑开。
                 final panelH = _portraitMode
                     ? _portraitPanelHeight(constraints.maxHeight)
                     : _panelHeightFor(constraints.maxHeight);
-                final side = widget.desktopPanelSide;
                 return Column(
                   children: [
                     _buildTopBar(),
                     Expanded(
                       key: const ValueKey('camimg.previewSlot'),
-                      child: side
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(child: _buildPreview()),
-                                if (_panelExpanded)
-                                  SizedBox(
-                                    width: EditPage.desktopPanelWidth,
-                                    child: _buildPanel(panelH, side: true),
-                                  ),
-                              ],
-                            )
-                          : _buildPreview(),
+                      child: _buildPreview(),
                     ),
-                    // 手机端面板钉在预览下方；桌面端它搬去了右侧，别再画一份。
-                    if (_panelExpanded && !side) _buildPanel(panelH),
+                    if (_panelExpanded) _buildPanel(panelH),
                     _buildToolBar(),
                   ],
                 );
@@ -2082,6 +2075,276 @@ class _EditPageState extends State<EditPage> {
           ),
         ),
       ),
+      ),
+    );
+  }
+
+  // ── 桌面 Lightroom 骨架 ──────────────────────────────────────────────
+  // 只搬位置，不造参数：每个折叠组展开后画的还是 [_buildPanelHeader] +
+  // [_buildPanelBody]，模块切换还是 [_selectModule]，眼睛/重置/浮层全照旧。
+
+  /// 右侧调整栏的折叠组。顺序照 Lightroom 的「基本 → 曲线 → 细节 → 镜头
+  /// 校正 → 效果 → 校准」，后面接 CamImg 自己的局部工具。
+  static const List<_Module> _lrAdjustGroups = [
+    _Module.light,
+    _Module.color,
+    _Module.curve,
+    _Module.effects,
+    _Module.detail,
+    _Module.optics,
+    _Module.calibration,
+    _Module.crop,
+    _Module.mask,
+    _Module.heal,
+    _Module.liquify,
+  ];
+
+  Widget _buildLightroomBody() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildTopBar(),
+        Expanded(
+          key: const ValueKey('camimg.previewSlot'),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: EditPage.desktopNavWidth,
+                child: _buildLightroomNav(),
+              ),
+              VerticalDivider(width: 1, color: _kLine),
+              Expanded(child: _buildPreview()),
+              VerticalDivider(width: 1, color: _kLine),
+              SizedBox(
+                width: EditPage.desktopPanelWidth,
+                child: _buildLightroomAdjust(),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 折叠组的标题行：点一下调 [_selectModule]，和手机底部模块栏同一套
+  /// 展开规则（点当前组收起，点别的组展开）。
+  Widget _lrGroupHeader(_Module m, {required bool expanded}) {
+    final active = _module == m && expanded;
+    final changed = _hasEdits(m);
+    return InkWell(
+      onTap: () => _selectModule(m),
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        color: active ? appTheme.selectedColors.fill : Colors.transparent,
+        child: Row(
+          children: [
+            Icon(
+              expanded && active ? Icons.expand_less : Icons.chevron_right,
+              size: 15,
+              color: active ? _kAccent : _kSub,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                _moduleTitle(m),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                  color: active ? appTheme.selectedColors.text : _kText,
+                ),
+              ),
+            ),
+            if (changed)
+              Container(
+                width: 5,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: _kAccent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 窄栏（210px）专用的面板头：完整 [_buildPanelHeader] 塞不下，
+  /// 这里只保留标题和该模块真正需要的操作，回调仍是原来那几个。
+  Widget _lrNarrowHeader(_Module m) {
+    return SizedBox(
+      height: 36,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _moduleTitle(m),
+                style: TextStyle(color: _kText, fontSize: 12),
+              ),
+            ),
+            if (m == _Module.presets)
+              IconButton(
+                tooltip: '存为预设',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: Icon(Icons.add, size: 16, color: _kSub),
+                onPressed: _savePresetDialog,
+              ),
+            if (m == _Module.history)
+              IconButton(
+                tooltip: '创建版本',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: Icon(Icons.bookmark_add_outlined, size: 16, color: _kSub),
+                onPressed: _createVersion,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 左栏：导航器（缩略图）+ 预设 + 历史记录。
+  Widget _buildLightroomNav() {
+    final t = appTheme;
+    return Container(
+      color: t.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+            child: Text('导航器',
+                style: TextStyle(
+                    color: _kText, fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: AspectRatio(
+              aspectRatio: 3 / 2,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: t.bar,
+                  border: Border.all(color: t.line, width: 0.6),
+                ),
+                child: _previewImage == null
+                    ? const SizedBox()
+                    : FittedBox(
+                        fit: BoxFit.contain,
+                        child: SizedBox(
+                          width: _previewImage!.width.toDouble(),
+                          height: _previewImage!.height.toDouble(),
+                          child: RawImage(image: _previewImage!),
+                        ),
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _lrGroupHeader(_Module.presets,
+              expanded: _module == _Module.presets && _panelExpanded),
+          if (_module == _Module.presets && _panelExpanded)
+            SizedBox(
+              height: 330,
+              child: Column(
+                children: [
+                  _lrNarrowHeader(_Module.presets),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: _buildPanelBody(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          _lrGroupHeader(_Module.history,
+              expanded: _module == _Module.history && _panelExpanded),
+          if (_module == _Module.history && _panelExpanded)
+            SizedBox(
+              height: 240,
+              child: Column(
+                children: [
+                  _lrNarrowHeader(_Module.history),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: _buildPanelBody(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const Spacer(),
+        ],
+      ),
+    );
+  }
+
+  /// 右栏：直方图 + 可折叠调整组。展开的那一组画真实面板头与面板体。
+  Widget _buildLightroomAdjust() {
+    final t = appTheme;
+    return Container(
+      color: t.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            child: Row(
+              children: [
+                Text('直方图',
+                    style: TextStyle(
+                        color: _kText,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600)),
+                const Spacer(),
+                if (_stats.red.isNotEmpty)
+                  SizedBox(
+                    height: 54,
+                    width: 180,
+                    child: HistogramPanel(stats: _stats),
+                  ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: t.line),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final m in _lrAdjustGroups) ...[
+                    _lrGroupHeader(m,
+                        expanded: _module == m && _panelExpanded),
+                    if (_module == m && _panelExpanded)
+                      SizedBox(
+                        height: 360,
+                        child: Column(
+                          children: [
+                            _buildPanelHeader(),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12),
+                                child: _buildPanelBody(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

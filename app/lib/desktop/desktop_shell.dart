@@ -1,18 +1,19 @@
 /// CamImg 桌面工作台。
 ///
-/// 布局不是"参考上游项目"得来的，而是把**手机端已有的页面原样铺开**：
-/// 顶栏只放应用级入口（图库 / 编辑 / 胶片显影 / 接收 / 导入），左侧是照片栏，
-/// 右侧工作区直接放 GalleryPage / EditPage / FilmPage / ReceivePage。
-/// 用户截图里那套「大图 + 预设网格 + 强度滑杆 + 底部模块栏」就是 EditPage
-/// 本身，桌面端不另造一套抽象参数面板。
+/// 顶栏是手机那四个入口（图库 / 编辑 / 胶片显影 / 接收 / 导入），
+/// 底部是 Lightroom 式横向胶片条，中间工作区铺手机端真实页面。
+/// 编辑页在桌面端切成 Lightroom 骨架（左导航器/预设/历史、中预览、
+/// 右直方图+折叠调整组），但面板内容与交互仍是 EditPage 那套。
 library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../adjust/edit_renderer.dart';
 import '../film/film_catalog.dart';
 import '../models/photo.dart';
 import '../pages/edit_page.dart';
@@ -33,8 +34,8 @@ class DesktopMetrics {
   static const double topBar = 42;
   static const double statusBar = 26;
 
-  /// 左侧照片栏宽度。固定值——切页签时它不能消失，否则工作区宽度跳变。
-  static const double photoRail = 232;
+  /// 底部胶片条高度。Lightroom 式横向缩略图，四个页签恒在。
+  static const double filmstrip = 92;
   static const double divider = 1;
 }
 
@@ -134,7 +135,7 @@ class _DesktopShellState extends State<DesktopShell> {
     }
   }
 
-  /// 点照片栏里的图：进编辑页。与手机「图库 → 看图 → 编辑」是同一条路。
+  /// 点胶片条里的图：进编辑页。与手机「图库 → 看图 → 编辑」是同一条路。
   Future<void> _openPhoto(Photo photo) async {
     if (mounted) setState(() {
       _photo = photo;
@@ -180,16 +181,9 @@ class _DesktopShellState extends State<DesktopShell> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SizedBox(height: DesktopMetrics.topBar, child: _topBar(t)),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(width: DesktopMetrics.photoRail, child: _photoRail(t)),
-                    _divider(t),
-                    Expanded(child: _workspace(t)),
-                  ],
-                ),
-              ),
+              Expanded(child: _workspace(t)),
+              // Lightroom 式底部胶片条：横向缩略图，点一张进编辑。
+              SizedBox(height: DesktopMetrics.filmstrip, child: _filmstrip(t)),
               SizedBox(height: DesktopMetrics.statusBar, child: _statusBar(t)),
             ],
           ),
@@ -197,9 +191,6 @@ class _DesktopShellState extends State<DesktopShell> {
       },
     );
   }
-
-  Widget _divider(AppTheme t) =>
-      Container(width: DesktopMetrics.divider, color: t.line);
 
   Widget _topBar(AppTheme t) {
     return Container(
@@ -275,58 +266,68 @@ class _DesktopShellState extends State<DesktopShell> {
     );
   }
 
-  /// 左侧照片栏：就是「图库」的另一种视图。点一张进编辑页。
-  Widget _photoRail(AppTheme t) {
+  /// Lightroom 式底部胶片条：横向缩略图，点一张进编辑，长按进胶片显影。
+  /// 四个页签恒在，切页签时工作区高度不跳。
+  Widget _filmstrip(AppTheme t) {
     return Container(
-      color: t.surface,
+      color: t.bar,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-            child: Text('照片 · ${_library.length}',
-                style: TextStyle(color: t.text, fontSize: 12, fontWeight: FontWeight.w600)),
+          Expanded(
+            child: _library.isEmpty
+                ? Center(
+                    child: Text('导入照片后，这里显示胶片条',
+                        style: TextStyle(color: t.faint, fontSize: 11)))
+                : ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    itemCount: _library.length,
+                    itemBuilder: (context, i) => _filmCell(t, _library[i]),
+                  ),
           ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Text(_error!,
-                  style: TextStyle(color: t.danger, fontSize: 10.5)),
+              child: Text(_error!, style: TextStyle(color: t.danger, fontSize: 10)),
             ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.only(bottom: 8),
-              itemCount: _library.length,
-              itemBuilder: (context, i) {
-                final p = _library[i];
-                final selected = p.path == _photo?.path;
-                return ListTile(
-                  dense: true,
-                  selected: selected,
-                  selectedTileColor: t.accent.withValues(alpha: 0.13),
-                  leading: Icon(
-                    p.type == PhotoType.raw ? Icons.raw_on : Icons.image_outlined,
-                    size: 17,
-                    color: selected ? t.accent : t.subtext,
-                  ),
-                  title: Text(p.fileName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: selected ? t.text : t.subtext)),
-                  subtitle: Text('${(p.size / 1024 / 1024).toStringAsFixed(1)} MB',
-                      style: TextStyle(fontSize: 9.5, color: t.faint)),
-                  onTap: () => unawaited(_openPhoto(p)),
-                  onLongPress: () => unawaited(_openFilm(p)),
-                );
-              },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(9),
-            child: Text('点按编辑 · 长按胶片显影',
-                style: TextStyle(color: t.faint, fontSize: 9.5)),
-          ),
         ],
+      ),
+    );
+  }
+
+  Widget _filmCell(AppTheme t, Photo p) {
+    final selected = p.path == _photo?.path;
+    return GestureDetector(
+      onTap: () => unawaited(_openPhoto(p)),
+      onLongPress: () => unawaited(_openFilm(p)),
+      child: Container(
+        width: 96,
+        margin: const EdgeInsets.only(right: 6),
+        decoration: BoxDecoration(
+          border: Border.all(
+            color: selected ? t.accent : t.line,
+            width: selected ? 2 : 0.6,
+          ),
+          borderRadius: BorderRadius.circular(t.radius > 8 ? 6 : 2),
+        ),
+        child: Column(
+          children: [
+            Expanded(
+              child: _FilmThumb(photo: p),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Text(
+                p.fileName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 9,
+                    color: selected ? t.text : t.subtext),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -336,14 +337,14 @@ class _DesktopShellState extends State<DesktopShell> {
     return switch (_tab) {
       0 => const GalleryPage(),
       1 => _photo == null
-          ? _empty(t, '从左侧照片栏选一张，或点「导入照片」')
+          ? _empty(t, '从底部胶片条选一张，或点「导入照片」')
           : EditPage(
               photo: _photo!,
               onBack: () => setState(() => _tab = 0),
-              desktopPanelSide: true,
+              lightroom: true,
             ),
       2 => _filmSource == null
-          ? _empty(t, '在照片栏长按一张，进入胶片显影')
+          ? _empty(t, '在底部胶片条长按一张，进入胶片显影')
           : FilmPage(
               source: _filmSource!,
               title: _photo?.fileName ?? '胶片显影',
@@ -372,6 +373,75 @@ class _DesktopShellState extends State<DesktopShell> {
           Text('${_library.length} 张照片',
               style: TextStyle(color: t.faint, fontSize: 10)),
         ],
+      ),
+    );
+  }
+}
+
+/// 胶片条单元格：JPEG 直接解码，RAW 取内嵌预览（走 EditRenderer 的缓存）。
+/// 每张只解一次，结果按路径缓存，滚动胶片条不会反复啃 40MB 的 ARW。
+class _FilmThumb extends StatefulWidget {
+  const _FilmThumb({required this.photo});
+
+  final Photo photo;
+
+  @override
+  State<_FilmThumb> createState() => _FilmThumbState();
+}
+
+class _FilmThumbState extends State<_FilmThumb> {
+  static final Map<String, ui.Image> _cache = {};
+  ui.Image? _image;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(covariant _FilmThumb old) {
+    super.didUpdateWidget(old);
+    if (old.photo.path != widget.photo.path) unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final key = widget.photo.path;
+    final cached = _cache[key];
+    if (cached != null) {
+      if (mounted) setState(() => _image = cached);
+      return;
+    }
+    try {
+      final bytes = await EditRenderer.sourceBytes(widget.photo, fullSize: false);
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 160);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      _cache[key] = frame.image;
+      if (mounted) setState(() => _image = frame.image);
+    } catch (_) {
+      // 解不出来的文件留个图标占位，不能让整条胶片条崩掉。
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final img = _image;
+    if (img == null) {
+      return Center(
+        child: Icon(
+          widget.photo.type == PhotoType.raw ? Icons.raw_on : Icons.image_outlined,
+          size: 22,
+          color: appTheme.faint,
+        ),
+      );
+    }
+    return FittedBox(
+      fit: BoxFit.cover,
+      child: SizedBox(
+        width: img.width.toDouble(),
+        height: img.height.toDouble(),
+        child: RawImage(image: img),
       ),
     );
   }
