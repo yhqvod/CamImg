@@ -265,8 +265,10 @@ class _ExportFormState extends State<ExportForm> {
         if (_advanced) ...[
           const SizedBox(height: 10),
           _formatRow(),
-          if (_o.format == 'jpeg') _qualityRow(),
-          if (_o.format == 'tiff') _depthRow(),
+          if (_o.format == 'jpeg')
+            KeyedSubtree(key: const ValueKey('export.quality'), child: _qualityRow()),
+          if (_o.format == 'tiff')
+            KeyedSubtree(key: const ValueKey('export.depth'), child: _depthRow()),
           const SizedBox(height: 12),
           _sectionLabel('输出尺寸（最长边）'),
           const SizedBox(height: 7),

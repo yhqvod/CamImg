@@ -160,6 +160,7 @@ class AdjustPainter extends CustomPainter {
       old.wrinkle != wrinkle ||
       old.face != face ||
       old.body != body ||
+      old.features != features ||
       old.peekMask != peekMask ||
       old.peekColor != peekColor ||
       !_sameMasks(old.masks, masks) ||

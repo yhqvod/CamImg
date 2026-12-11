@@ -311,7 +311,11 @@ class BatchExportService {
   static String outputFileName(String fileName, ExportOptions options) {
     final dot = fileName.lastIndexOf('.');
     final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
-    return '$stem${options.suffix}.${options.extension}';
+    // 后缀是用户自由输入，直接拼进文件名再交给原生落盘。路径分隔符和
+    // 控制字符会让文件写到 cache/share 之外（或被系统拒绝），这里统一
+    // 收敛成安全字符集，不合法的替换成下划线。
+    final safeSuffix = options.suffix.replaceAll(RegExp(r'[^A-Za-z0-9_\-\u4e00-\u9fa5]'), '_');
+    return '$stem$safeSuffix.${options.extension}';
   }
 
 }

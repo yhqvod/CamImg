@@ -8,7 +8,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -75,9 +74,12 @@ class _DesktopShellState extends State<DesktopShell> {
       await SftpService().getIncomingDir() ??
       '${Platform.environment['HOME']}/Pictures/CamImg/incoming';
 
+  // 与手机端 LibraryService.commonExts / RawPreview.extensions 逐项对齐：
+  // heic/heif 是转码集，tif/tiff 未被扫描白名单收录——收进来只会得到打不开的项。
+  // cr3/orf 是受支持的 RAW，必须收录。改这里请同步 import_formats_test.dart 的比对。
   static const _extensions = [
-    '.jpg', '.jpeg', '.png', '.heic', '.tif', '.tiff',
-    '.arw', '.dng', '.nef', '.cr2', '.raf', '.rw2',
+    '.jpg', '.jpeg', '.png',
+    '.arw', '.dng', '.nef', '.cr2', '.cr3', '.raf', '.rw2', '.orf',
   ];
 
   static const _rawExtensions = [

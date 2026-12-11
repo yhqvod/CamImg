@@ -290,6 +290,9 @@ enum DesktopChannels {
     panel.nameFieldStringValue = name
     panel.begin { response in
       guard response == .OK, let url = panel.url else { result(false); return }
+      // 沙箱下用户选中的 URL 带安全作用域，不 start 就写会 permission denied。
+      let didStart = url.startAccessingSecurityScopedResource()
+      defer { if didStart { url.stopAccessingSecurityScopedResource() } }
       do {
         try data.data.write(to: url)
         result(true)

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../services/preset_import.dart';
 import '../services/preset_store.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_widgets.dart';
+import '../widgets/inline_toast.dart';
 import '../widgets/lut_icon.dart';
 
 /// 预设与 LUT 管理（二级页面）。
@@ -30,6 +32,17 @@ class PresetLibraryPage extends StatefulWidget {
 class _PresetLibraryPageState extends State<PresetLibraryPage> {
   int _tab = 0;
   bool _busy = false;
+
+  /// 删除/导入反馈走页内条，不用 SnackBar（它会压住底部工具栏且跨页残留）。
+  String? _toastText;
+  Timer? _toastTimer;
+  int _toastSeq = 0;
+
+  @override
+  void dispose() {
+    _toastTimer?.cancel();
+    super.dispose();
+  }
 
   List<Filter> _custom = [];
   List<LutEntry> _luts = [];
@@ -267,9 +280,14 @@ class _PresetLibraryPageState extends State<PresetLibraryPage> {
 
   void _toast(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
-    );
+    _toastTimer?.cancel();
+    setState(() {
+      _toastText = text;
+      _toastSeq++;
+    });
+    _toastTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _toastText = null);
+    });
   }
 
   @override
@@ -288,46 +306,56 @@ class _PresetLibraryPageState extends State<PresetLibraryPage> {
             ),
             title: Text('预设与 LUT', style: themedTitleStyle(t)),
           ),
-          body: themedSurface(
-            theme: t,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                  child: Row(
-                    children: [
-                      LutIcon(size: 17, color: t.accent),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${_custom.length} 个自定义预设 · ${_luts.length} 个 LUT',
-                          style: TextStyle(color: t.subtext, fontSize: 10.5),
-                        ),
+          body: Stack(
+            children: [
+              themedSurface(
+                theme: t,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                      child: Row(
+                        children: [
+                          LutIcon(size: 17, color: t.accent),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${_custom.length} 个自定义预设 · ${_luts.length} 个 LUT',
+                              style: TextStyle(color: t.subtext, fontSize: 10.5),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                      child: ThemedSegmented(
+                        labels: const ['我的预设', 'LUT 库', '导入文件'],
+                        index: _tab,
+                        onChanged: (i) => setState(() => _tab = i),
+                      ),
+                    ),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: switch (_tab) {
+                          0 => _buildPresets(),
+                          1 => _buildLuts(),
+                          _ => _buildImport(),
+                        },
+                      ),
+                    ),
+                  ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                  child: ThemedSegmented(
-                    labels: const ['我的预设', 'LUT 库', '导入文件'],
-                    index: _tab,
-                    onChanged: (i) => setState(() => _tab = i),
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: switch (_tab) {
-                      0 => _buildPresets(),
-                      1 => _buildLuts(),
-                      _ => _buildImport(),
-                    },
-                  ),
-                ),
-              ],
-            ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: InlineToastBar(text: _toastText, seq: _toastSeq),
+              ),
+            ],
           ),
         );
       },

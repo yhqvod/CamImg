@@ -20,6 +20,9 @@ class RawPreviewCache {
   final Map<String, Future<Uint8List>> _inflight = {};
   int _bytes = 0;
 
+  /// clear() 会自增；在途 read 拿的是旧代次，回来后不许再写进新缓存。
+  int _generation = 0;
+
   int hits = 0;
   int misses = 0;
   int evictions = 0;
@@ -42,10 +45,13 @@ class RawPreviewCache {
     if (flying != null) return flying;
 
     misses++;
+    final gen = _generation;
     final future = Future<Uint8List>.sync(read).then((bytes) {
       _inflight.remove(key);
-      put(key, bytes);
-      _log();
+      if (gen == _generation) {
+        put(key, bytes);
+        _log();
+      }
       return bytes;
     }, onError: (Object error, StackTrace stack) {
       _inflight.remove(key);
@@ -76,6 +82,7 @@ class RawPreviewCache {
   }
 
   void clear() {
+    _generation++;
     _cache.clear();
     _inflight.clear();
     _bytes = 0;

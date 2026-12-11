@@ -198,6 +198,14 @@ class FilmWorker {
     }
     _from.close();
     _isolate.kill(priority: Isolate.immediate);
+    // isolate 已杀，还在等的 Completer 永远收不到回包；必须显式失败，
+    // 否则 dispose 期间并发的调用方会永久挂起。
+    for (final pending in _pending.values) {
+      if (!pending.isCompleted) {
+        pending.completeError(StateError('FilmWorker 已关闭'));
+      }
+    }
+    _pending.clear();
   }
 
   void _throwIfFailed(Map<String, Object?> reply, String what) {

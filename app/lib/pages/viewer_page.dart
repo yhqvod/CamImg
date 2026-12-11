@@ -331,7 +331,7 @@ class _ViewerPageState extends State<ViewerPage> {
         context,
         MaterialPageRoute(
           builder: (_) => FilmPage(
-            source: source!,
+            source: source!.clone(),
             title: '胶片显影',
             fileBase: base,
           ),

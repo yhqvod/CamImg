@@ -344,7 +344,12 @@ class FilmDeveloper extends ChangeNotifier {
         ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
         ui.Paint()..filterQuality = ui.FilterQuality.medium,
       );
-      small = await recorder.endRecording().toImage(w, h);
+      final picture = recorder.endRecording();
+      try {
+        small = await picture.toImage(w, h);
+      } finally {
+        picture.dispose();
+      }
       owns = true;
     }
     try {

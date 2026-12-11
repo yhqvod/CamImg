@@ -27,6 +27,14 @@ void main() {
         reason: 'pubspec 打包号是 ${parts[1]}，app_version.dart 是 $kAppBuild');
   });
 
+  test('README 标注的当前版本与代码一致', () {
+    final readme = File('../README.md').readAsStringSync();
+    final m = RegExp(r'当前版本：`(\d+\.\d+\.\d+)`').firstMatch(readme);
+    expect(m, isNotNull, reason: 'README.md 里找不到「当前版本：`x.y.z`」这一行');
+    expect(m!.group(1), kAppVersion,
+        reason: 'README 写 ${m.group(1)}、代码是 $kAppVersion，发版时两处要一起改');
+  });
+
   test('版本号末段恒两位、不进位（项目约定）', () {
     final seg = kAppVersion.split('.');
     expect(seg.length, 3, reason: '版本号必须是三段：$kAppVersion');

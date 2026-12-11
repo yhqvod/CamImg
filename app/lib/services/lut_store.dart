@@ -36,6 +36,9 @@ class LutStore {
   final Map<String, LutEntry> _entries = {};
   final Map<String, ui.Image> _images = {};
   final Map<String, Future<ui.Image?>> _inflight = {};
+  /// remove() 自增对应 id 的代次；在途 decode 发现代次变了就丢弃结果，
+  /// 不把已删 LUT 的纹理重新塞回 _images。
+  final Map<String, int> _generation = {};
   bool _loaded = false;
 
   /// LUT 仓库的软上限。一个 33³ 的 .cube 存成 JSON 大约 1~3 MB，
@@ -95,6 +98,7 @@ class LutStore {
 
   Future<void> remove(String id) async {
     await _ensureLoaded();
+    _generation[id] = (_generation[id] ?? 0) + 1;
     _entries.remove(id);
     _images.remove(id)?.dispose();
     final dir = await _dir();
@@ -132,15 +136,26 @@ class LutStore {
     if (cached != null) return cached;
     final running = _inflight[id];
     if (running != null) return running;
-    final future = _buildImage(id);
+    final gen = _generation[id] ?? 0;
+    final future = _decodeGuarded(id, gen);
     _inflight[id] = future;
     try {
-      final image = await future;
-      if (image != null) _images[id] = image;
-      return image;
+      return await future;
     } finally {
       _inflight.remove(id);
     }
+  }
+
+  /// 代次校验放在 future 内部，并发拿同一 future 的调用方也拿到同样结果。
+  Future<ui.Image?> _decodeGuarded(String id, int gen) async {
+    final image = await _buildImage(id);
+    if (gen != (_generation[id] ?? 0)) {
+      // 等待期间 LUT 被删了：纹理不能回流缓存，直接释放。
+      image?.dispose();
+      return null;
+    }
+    if (image != null) _images[id] = image;
+    return image;
   }
 
   Future<ui.Image?> _buildImage(String id) async {
