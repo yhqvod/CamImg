@@ -172,9 +172,10 @@ class _EditPageState extends State<EditPage> {
   /// 画面上的拖动只作用于它，其余蒙版画成半透明作为参照。
   int _activeMask = 0;
 
-  /// AI 主体蒙版推理中。Core ML 跑 1024² 的 S3OD 要一两秒，
-  /// 期间按钮显示进度，避免用户以为点击没生效又点一次。
+  /// 本机 AI 蒙版推理中。Core ML 跑 1024² 要一两秒，
+  /// 期间对应按钮显示进度，避免用户以为点击没生效又点一次。
   bool _aiMaskBusy = false;
+  String _aiBusyLabel = '';
 
   /// 「叠加预览」：把哪个蒙版的覆盖范围在画面上染色显示（下标，对应
   /// `_doc.masks`）。null = 不显示。点蒙版卡片切换——点同一个卡片两次
@@ -5198,11 +5199,11 @@ class _EditPageState extends State<EditPage> {
     });
   }
 
-  /// 本机 AI 主体蒙版：S3OD 出选区 → 转成画笔笔触。
+  /// 本机 AI 蒙版：subject / sky / people 三个入口共用一条落盘链路。
   ///
   /// 只给桌面入口用——手机端没有 Core ML 通道。结果落成普通画笔蒙版，
   /// 所以撤销、叠加预览、sidecar 落盘和导出全走已有链路，不必动着色器。
-  Future<void> _addAiSubjectMask() async {
+  Future<void> _addAiMask(String kind) async {
     if (_aiMaskBusy) return;
     if (_sourceBytes == null) {
       _toast('画面还没准备好');
@@ -5213,20 +5214,20 @@ class _EditPageState extends State<EditPage> {
       _onFeedback('最多叠 $kMaxMasks 个蒙版，先移除一个再添加');
       return;
     }
-    setState(() => _aiMaskBusy = true);
+    setState(() {
+      _aiMaskBusy = true;
+      _aiBusyLabel = kind;
+    });
     try {
       final svc = AiMaskService();
-      final result = await svc.subjectStrokes(_sourceBytes!);
+      final AiMaskResult result = switch (kind) {
+        '天空' => await svc.skyStrokes(_sourceBytes!),
+        '人物' => await svc.peopleStrokes(_sourceBytes!),
+        _ => await svc.subjectStrokes(_sourceBytes!),
+      };
       if (!mounted) return;
       if (!result.ok) {
-        if (result.error == '未安装主体分割模型 s3od') {
-          final dir = await svc.modelDir;
-          if (!mounted) return;
-          _toast('未安装主体模型：把 s3od.mlmodelc 放到 '
-              '${dir ?? '应用支持目录/CamImg/models'}');
-        } else {
-          _toast(result.error ?? 'AI 主体蒙版失败');
-        }
+        _toast(result.error ?? 'AI 蒙版失败');
         return;
       }
       final next = [..._doc.masks];
@@ -5243,10 +5244,13 @@ class _EditPageState extends State<EditPage> {
         _brushErase = false;
       });
       _apply(_doc.copyWith(masks: next),
-          historyLabel: existing >= 0 ? 'AI 重做主体蒙版' : 'AI 主体蒙版');
-      _onFeedback('已选中主体，可继续用画笔修边');
+          historyLabel: existing >= 0 ? 'AI 重做$kind蒙版' : 'AI $kind蒙版');
+      _onFeedback('已选中$kind，可继续用画笔修边');
     } finally {
-      if (mounted) setState(() => _aiMaskBusy = false);
+      if (mounted) setState(() {
+        _aiMaskBusy = false;
+        _aiBusyLabel = '';
+      });
     }
   }
 
@@ -5799,7 +5803,7 @@ class _EditPageState extends State<EditPage> {
                 _maskAddButton('画笔', Icons.brush, MaskType.brush),
                 _maskAddButton(
                     '亮度', Icons.brightness_6_outlined, MaskType.luminance),
-                if (widget.lightroom) _aiMaskButton(),
+                if (widget.lightroom) _aiMaskButtons(),
               ],
             ),
             SizedBox(height: 10),
@@ -5824,7 +5828,7 @@ class _EditPageState extends State<EditPage> {
         if (widget.lightroom)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: _aiMaskButton(),
+            child: _aiMaskButtons(),
           ),
         _maskPeekHint(),
         const SizedBox(height: 4),
@@ -6280,12 +6284,26 @@ class _EditPageState extends State<EditPage> {
     );
   }
 
-  /// 桌面端专属：本机 Core ML 主体选区。手机端没有这个通道，不显示。
-  Widget _aiMaskButton() {
+  /// 桌面端专属：本机 Core ML 选区。手机端没有这个通道，不显示。
+  Widget _aiMaskButtons() {
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        _aiMaskChip('主体', Icons.auto_awesome),
+        _aiMaskChip('天空', Icons.cloud_outlined),
+        _aiMaskChip('人物', Icons.person_outline),
+      ],
+    );
+  }
+
+  Widget _aiMaskChip(String label, IconData icon) {
+    final busyHere = _aiMaskBusy && _aiBusyLabel == label;
     return GestureDetector(
-      onTap: _aiMaskBusy ? null : _addAiSubjectMask,
+      onTap: _aiMaskBusy ? null : () => _addAiMask(label),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
           color: appTheme.accent.withValues(alpha: 0.14),
           borderRadius: BorderRadius.circular(appTheme.hardEdges ? 2 : 9),
@@ -6294,7 +6312,7 @@ class _EditPageState extends State<EditPage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_aiMaskBusy)
+            if (busyHere)
               SizedBox(
                 width: 14,
                 height: 14,
@@ -6304,10 +6322,10 @@ class _EditPageState extends State<EditPage> {
                 ),
               )
             else
-              Icon(Icons.auto_awesome, size: 15, color: appTheme.accent),
+              Icon(icon, size: 15, color: appTheme.accent),
             const SizedBox(width: 6),
             Text(
-              _aiMaskBusy ? '识别中' : 'AI 主体',
+              busyHere ? '识别中' : 'AI $label',
               style: TextStyle(color: appTheme.accent, fontSize: 12),
             ),
           ],
