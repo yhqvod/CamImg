@@ -70,6 +70,13 @@ final class CoreMLInference {
         result(Self.argError("id/bytes/input/output")); return
       }
       result(inferEmbedding(id: id, bytes: bytes.data, input: input, output: output))
+    case "inferTensors":
+      guard let id = args["id"] as? String,
+            let inputs = args["inputs"] as? [String: Any],
+            let outputs = args["outputs"] as? [String] else {
+        result(Self.argError("id/inputs/outputs")); return
+      }
+      result(inferTensors(id: id, inputs: inputs, outputs: outputs))
     case "release":
       if let id = args["id"] as? String { models.removeValue(forKey: id) }
       else { models.removeAll() }
@@ -224,6 +231,80 @@ final class CoreMLInference {
       DesktopChannels.log("INFER embedding failed id=\(id) err=\(error.localizedDescription)")
       return ["error": "推理失败：\(error.localizedDescription)"]
     }
+  }
+
+  /// 通用张量推理：多输入 → 多输出，全部是 Float32 的 `MLMultiArray`。
+  ///
+  /// `inferImage` 只能「一张图进、一张图出」，接不住 SAM2 的流水线：encoder
+  /// 一张图出三个特征数组，decoder 再吃这三个数组加提示点；S3OD 吃 NCHW
+  /// 像素出 masks + scores。这里只暴露底层能力——张量名和形状由 Dart 侧
+  /// 从 `modelInfo` 自省后给出，Swift 侧不认识任何业务模型。
+  private func inferTensors(id: String, inputs: [String: Any], outputs: [String]) -> [String: Any] {
+    guard let model = loaded(id) else { return ["error": "模型未加载或不存在：\(id)"] }
+    var features: [String: MLFeatureValue] = [:]
+    for (name, raw) in inputs {
+      guard let spec = raw as? [String: Any],
+            let shape = spec["shape"] as? [Int],
+            let typed = spec["data"] as? FlutterStandardTypedData,
+            !shape.isEmpty, shape.allSatisfy({ $0 > 0 }) else {
+        return ["error": "输入 \(name) 缺少 shape/data"]
+      }
+      let count = shape.reduce(1, *)
+      guard typed.data.count == count * MemoryLayout<Float>.size else {
+        return ["error": "输入 \(name) 字节数 \(typed.data.count) 与 \(shape) 不符"]
+      }
+      guard let array = try? MLMultiArray(
+        shape: shape.map { NSNumber(value: $0) }, dataType: .float32
+      ) else {
+        return ["error": "输入 \(name) 分配失败"]
+      }
+      typed.data.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+        array.dataPointer.copyMemory(from: src.baseAddress!, byteCount: count * MemoryLayout<Float>.size)
+      }
+      features[name] = MLFeatureValue(multiArray: array)
+    }
+    do {
+      let provider = try MLDictionaryFeatureProvider(dictionary: features)
+      let out = try model.prediction(from: provider)
+      var result: [String: Any] = [:]
+      for name in outputs {
+        guard let value = out.featureValue(for: name), value.type == .multiArray,
+              let array = value.multiArrayValue,
+              let packed = Self.pack(array) else {
+          return ["error": "输出 \(name) 不是可读的 Float32 数组"]
+        }
+        result[name] = [
+          "shape": packed.shape,
+          "data": FlutterStandardTypedData(bytes: packed.data),
+        ]
+      }
+      return result
+    } catch {
+      DesktopChannels.log("INFER tensors failed id=\(id) err=\(error.localizedDescription)")
+      return ["error": "推理失败：\(error.localizedDescription)"]
+    }
+  }
+
+  /// 按 stride 把 `MLMultiArray` 读成连续的 Float32 字节。
+  /// Core ML 的数组可能带 padding，直接拷 `dataPointer` 会把填充值算进去。
+  private static func pack(_ array: MLMultiArray) -> (shape: [Int], data: Data)? {
+    let shape = array.shape.map { $0.intValue }
+    let strides = array.strides.map { $0.intValue }
+    let count = shape.reduce(1, *)
+    guard count > 0, array.dataType == .float32 else { return nil }
+    let src = array.dataPointer.assumingMemoryBound(to: Float.self)
+    var out = [Float](repeating: 0, count: count)
+    var index = [Int](repeating: 0, count: shape.count)
+    for i in 0..<count {
+      let offset = zip(index, strides).reduce(0) { $0 + $1.0 * $1.1 }
+      out[i] = src[offset]
+      for axis in stride(from: shape.count - 1, through: 0, by: -1) {
+        index[axis] += 1
+        if index[axis] < shape[axis] { break }
+        index[axis] = 0
+      }
+    }
+    return (shape, out.withUnsafeBytes { Data($0) })
   }
 
   // MARK: - 图像工具

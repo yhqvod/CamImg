@@ -112,6 +112,51 @@ class AiInferenceService {
     return AiVectorResult.ok(vector);
   }
 
+  /// 多输入 → 多输出的 Float32 张量推理。
+  ///
+  /// `inferImage` 只够「一张图进、一张图出」；SAM2 的 encoder 一张图出三个
+  /// 特征数组，decoder 再吃这三个数组加提示点，S3OD 吃 NCHW 像素出 masks
+  /// 和 scores。这些都是张量级的事，所以这一层只传名字、形状和字节，由调用方
+  /// 从 [modelInfo] 自省出合法张量名——不在这里写死任何一款模型的结构。
+  Future<AiTensorResult> inferTensors({
+    required String id,
+    required Map<String, AiTensor> inputs,
+    required List<String> outputs,
+  }) async {
+    final payload = <String, dynamic>{
+      'id': id,
+      'inputs': <String, dynamic>{
+        for (final entry in inputs.entries)
+          entry.key: <String, dynamic>{
+            'shape': entry.value.shape,
+            'data': entry.value.data,
+          },
+      },
+      'outputs': outputs,
+    };
+    final r = await _invoke<Map<dynamic, dynamic>>('inferTensors', payload);
+    if (r == null) return AiTensorResult.fail('通道无返回');
+    final error = r['error'] as String?;
+    if (error != null) return AiTensorResult.fail(error);
+    final tensors = <String, AiTensor>{};
+    for (final name in outputs) {
+      final raw = r[name];
+      if (raw is! Map) return AiTensorResult.fail('模型没有返回张量 $name');
+      final shape = (raw['shape'] as List?)?.cast<int>() ?? const <int>[];
+      final bytes = raw['data'];
+      if (bytes is! Uint8List) {
+        return AiTensorResult.fail('张量 $name 数据格式错误');
+      }
+      // 先复制成自己的 buffer：MethodChannel 给的 Uint8List 可能是别的
+      // TypedData 上的 view，offsetInBytes 不保证 4 字节对齐，直接
+      // Float32List.view 会抛 RangeError（测试里用 sublistView 就复现了）。
+      final aligned = Uint8List.fromList(bytes);
+      final floats = Float32List.view(aligned.buffer, 0, aligned.lengthInBytes ~/ 4);
+      tensors[name] = AiTensor(shape, Float32List.fromList(floats));
+    }
+    return AiTensorResult.ok(tensors);
+  }
+
   Future<void> release({String? id}) =>
       _invoke('release', {'id':? id}).then((_) => null);
 
@@ -241,6 +286,31 @@ class AiVectorResult {
   factory AiVectorResult.ok(Float32List vector) => AiVectorResult._(vector: vector);
 
   factory AiVectorResult.fail(String error) => AiVectorResult._(error: error);
+
+  bool get ok => error == null;
+}
+
+/// 一个 Float32 张量：形状 + 按 C 顺序展开的数据。
+class AiTensor {
+  final List<int> shape;
+  final Float32List data;
+
+  const AiTensor(this.shape, this.data);
+
+  int get count => shape.fold(1, (a, b) => a * b);
+}
+
+/// [AiInferenceService.inferTensors] 的结果。按输出名索引，不再写死张量名。
+class AiTensorResult {
+  final String? error;
+  final Map<String, AiTensor> tensors;
+
+  const AiTensorResult._({this.error, this.tensors = const {}});
+
+  factory AiTensorResult.ok(Map<String, AiTensor> tensors) =>
+      AiTensorResult._(tensors: tensors);
+
+  factory AiTensorResult.fail(String error) => AiTensorResult._(error: error);
 
   bool get ok => error == null;
 }

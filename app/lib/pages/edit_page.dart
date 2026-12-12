@@ -42,6 +42,7 @@ import '../adjust/brush_mask.dart';
 import '../models/photo.dart';
 import '../raw/exif_reader.dart';
 import '../raw/exif_writer.dart';
+import '../services/ai_mask_service.dart';
 import '../services/edit_clipboard.dart';
 import '../services/edit_store.dart';
 import '../services/gallery_service.dart';
@@ -170,6 +171,10 @@ class _EditPageState extends State<EditPage> {
   /// 蒙版面板里当前选中的那个（下标，对应 `_doc.masks`）。
   /// 画面上的拖动只作用于它，其余蒙版画成半透明作为参照。
   int _activeMask = 0;
+
+  /// AI 主体蒙版推理中。Core ML 跑 1024² 的 S3OD 要一两秒，
+  /// 期间按钮显示进度，避免用户以为点击没生效又点一次。
+  bool _aiMaskBusy = false;
 
   /// 「叠加预览」：把哪个蒙版的覆盖范围在画面上染色显示（下标，对应
   /// `_doc.masks`）。null = 不显示。点蒙版卡片切换——点同一个卡片两次
@@ -5193,6 +5198,58 @@ class _EditPageState extends State<EditPage> {
     });
   }
 
+  /// 本机 AI 主体蒙版：S3OD 出选区 → 转成画笔笔触。
+  ///
+  /// 只给桌面入口用——手机端没有 Core ML 通道。结果落成普通画笔蒙版，
+  /// 所以撤销、叠加预览、sidecar 落盘和导出全走已有链路，不必动着色器。
+  Future<void> _addAiSubjectMask() async {
+    if (_aiMaskBusy) return;
+    if (_sourceBytes == null) {
+      _toast('画面还没准备好');
+      return;
+    }
+    final existing = _doc.masks.indexWhere((m) => m.isBrush);
+    if (existing < 0 && _doc.masks.length >= kMaxMasks) {
+      _onFeedback('最多叠 $kMaxMasks 个蒙版，先移除一个再添加');
+      return;
+    }
+    setState(() => _aiMaskBusy = true);
+    try {
+      final svc = AiMaskService();
+      final result = await svc.subjectStrokes(_sourceBytes!);
+      if (!mounted) return;
+      if (!result.ok) {
+        if (result.error == '未安装主体分割模型 s3od') {
+          final dir = await svc.modelDir;
+          if (!mounted) return;
+          _toast('未安装主体模型：把 s3od.mlmodelc 放到 '
+              '${dir ?? '应用支持目录/CamImg/models'}');
+        } else {
+          _toast(result.error ?? 'AI 主体蒙版失败');
+        }
+        return;
+      }
+      final next = [..._doc.masks];
+      final aiMask = Mask(type: MaskType.brush, strokes: result.strokes);
+      if (existing >= 0) {
+        next[existing] = aiMask;
+      } else {
+        next.add(aiMask);
+      }
+      final active = existing >= 0 ? existing : next.length - 1;
+      setState(() {
+        _activeMask = active;
+        _maskPeek = active;
+        _brushErase = false;
+      });
+      _apply(_doc.copyWith(masks: next),
+          historyLabel: existing >= 0 ? 'AI 重做主体蒙版' : 'AI 主体蒙版');
+      _onFeedback('已选中主体，可继续用画笔修边');
+    } finally {
+      if (mounted) setState(() => _aiMaskBusy = false);
+    }
+  }
+
   /// 改某个蒙版。拖动与滑块都走这里，[index] 用 [_activeIndex]。
   void _updateMaskAt(int index, Mask m) {
     if (index < 0 || index >= _doc.masks.length) return;
@@ -5742,6 +5799,7 @@ class _EditPageState extends State<EditPage> {
                 _maskAddButton('画笔', Icons.brush, MaskType.brush),
                 _maskAddButton(
                     '亮度', Icons.brightness_6_outlined, MaskType.luminance),
+                if (widget.lightroom) _aiMaskButton(),
               ],
             ),
             SizedBox(height: 10),
@@ -5763,6 +5821,11 @@ class _EditPageState extends State<EditPage> {
       padding: EdgeInsets.zero,
       children: [
         _maskPickerRow(),
+        if (widget.lightroom)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: _aiMaskButton(),
+          ),
         _maskPeekHint(),
         const SizedBox(height: 4),
         // 「重置 / 移除」放在组合行右侧：那一行本来右边就空一大片，
@@ -6211,6 +6274,42 @@ class _EditPageState extends State<EditPage> {
                     color: appTheme.accent,
                     fontSize: 12,
                     fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 桌面端专属：本机 Core ML 主体选区。手机端没有这个通道，不显示。
+  Widget _aiMaskButton() {
+    return GestureDetector(
+      onTap: _aiMaskBusy ? null : _addAiSubjectMask,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          color: appTheme.accent.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(appTheme.hardEdges ? 2 : 9),
+          border: Border.all(color: appTheme.accent.withValues(alpha: 0.7)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_aiMaskBusy)
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: appTheme.accent,
+                ),
+              )
+            else
+              Icon(Icons.auto_awesome, size: 15, color: appTheme.accent),
+            const SizedBox(width: 6),
+            Text(
+              _aiMaskBusy ? '识别中' : 'AI 主体',
+              style: TextStyle(color: appTheme.accent, fontSize: 12),
+            ),
           ],
         ),
       ),

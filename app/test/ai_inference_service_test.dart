@@ -114,6 +114,50 @@ void main() {
     expect(log.single.method, 'inferEmbedding');
   });
 
+  test('inferTensors 多输入多输出按名字回传，不写死张量结构', () async {
+    final pixels = Float32List.fromList([0.1, 0.2, 0.3, 0.4]);
+    final feature = Float32List.fromList([1, 2, 3, 4, 5, 6]);
+    replies = {
+      'inferTensors': {
+        'image_embed': {
+          'shape': [1, 2, 3],
+          'data': Uint8List.sublistView(feature),
+        },
+        'iou_scores': {
+          'shape': [1, 1],
+          'data': Uint8List.sublistView(Float32List.fromList([0.9])),
+        },
+      },
+    };
+    final r = await AiInferenceService().inferTensors(
+      id: 'point_encoder',
+      inputs: {
+        'pixel_values': AiTensor([1, 1, 2, 2], pixels),
+      },
+      outputs: ['image_embed', 'iou_scores'],
+    );
+    expect(r.ok, isTrue);
+    expect(r.tensors['image_embed']!.shape, [1, 2, 3]);
+    expect(r.tensors['image_embed']!.data, [1, 2, 3, 4, 5, 6]);
+    expect(r.tensors['iou_scores']!.data.single, closeTo(0.9, 1e-6));
+    final args = log.single.arguments as Map;
+    expect(args['id'], 'point_encoder');
+    final sent = (args['inputs'] as Map)['pixel_values'] as Map;
+    expect(sent['shape'], [1, 1, 2, 2]);
+    expect(sent['data'], pixels);
+  });
+
+  test('inferTensors 原生报错时收进结果对象', () async {
+    replies = {'inferTensors': {'error': '模型未加载或不存在：s3od'}};
+    final r = await AiInferenceService().inferTensors(
+      id: 's3od',
+      inputs: {'pixel_values': AiTensor([1], Float32List(1))},
+      outputs: ['masks'],
+    );
+    expect(r.ok, isFalse);
+    expect(r.error, '模型未加载或不存在：s3od');
+  });
+
   test('通道不存在（手机端）时全部返回空，不崩', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel(channelName), null);
