@@ -34,6 +34,10 @@ enum DesktopChannels {
     }
   }
 
+  /// 本机 AI 推理通道。强引用保活——它持有 MLModel 缓存，
+  /// 不能像其它静态通道那样用完即弃。
+  private static var inference: CoreMLInference?
+
   static func register(controller: FlutterViewController) {
     log("REGISTER messenger=\(controller.engine.binaryMessenger)")
     let messenger = controller.engine.binaryMessenger
@@ -41,6 +45,10 @@ enum DesktopChannels {
     let gallery = FlutterMethodChannel(name: Self.gallery, binaryMessenger: messenger)
     let sftp = FlutterMethodChannel(name: Self.sftp, binaryMessenger: messenger)
     let perception = FlutterMethodChannel(name: Self.perception, binaryMessenger: messenger)
+
+    let ai = CoreMLInference(messenger: messenger)
+    ai.register()
+    inference = ai
 
     files.setMethodCallHandler { call, result in
       log("FILES call=\(call.method)")

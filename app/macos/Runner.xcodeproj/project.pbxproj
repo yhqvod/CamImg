@@ -24,6 +24,7 @@
 		AA0000000000000000000006 /* camimg-sftp in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* camimg-sftp */; };
 		AA0000000000000000000002 /* DesktopChannels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* DesktopChannels.swift */; };
 		AA0000000000000000000004 /* libspektralab_engine.dylib in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* libspektralab_engine.dylib */; };
+		AA0000000000000000000008 /* CoreMLInference.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000007 /* CoreMLInference.swift */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
@@ -65,6 +66,7 @@
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000001 /* DesktopChannels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopChannels.swift; sourceTree = "<group>"; };
+		AA0000000000000000000007 /* CoreMLInference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreMLInference.swift; sourceTree = "<group>"; };
 		AA0000000000000000000003 /* libspektralab_engine.dylib */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.dylib"; path = "Runner/Resources/libspektralab_engine.dylib"; sourceTree = "<group>"; };
 		AA0000000000000000000005 /* camimg-sftp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = "Runner/Resources/camimg-sftp"; sourceTree = "<group>"; };
 		0215FF4AF19E2B69C13187F9 /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
@@ -190,6 +192,7 @@
 			children = (
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				AA0000000000000000000001 /* DesktopChannels.swift */,
+				AA0000000000000000000007 /* CoreMLInference.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -400,6 +403,7 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				AA0000000000000000000002 /* DesktopChannels.swift in Sources */,
+				AA0000000000000000000008 /* CoreMLInference.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -5,7 +5,7 @@
 按 380–780 nm / 5 nm / 81 个波段穿过胶片与相纸的染料层，把物理过程算出来。
 
 - 平台：Android 先行（Flutter）
-- 当前版本：`1.3.73`（唯一来源 `app/lib/app_version.dart`）
+- 当前版本：`1.3.74`（唯一来源 `app/lib/app_version.dart`）
 - 需求与逐轮改动：`docs/requirements.md`
 
 ## 功能
