@@ -32,13 +32,17 @@ def main() -> None:
     # The camera matrix from the helper is DNG-sense: camera from XYZ.
     c2x = np.array(meta["calibration"]["camera_from_xyz"], dtype=np.float64).reshape(3, 3)
     x2c = np.linalg.inv(c2x)
+    # The pipeline's gain match already returns the camera RGB to the source's
+    # relative white balance. Applying cam_mul again makes the preview magenta;
+    # keep the extra white balance opt-in via the --wb argument.
+    use_wb = "--wb" in sys.argv[3:]
     mul = np.array(meta["levels"]["cam_mul"][:3], dtype=np.float64)
     mul = mul / mul[1]
 
     if crop:
         rgb = rgb[:crop, :crop]
 
-    wb = rgb * mul
+    wb = rgb * mul if use_wb else rgb
     xyz = wb @ x2c.T
     srgb = xyz @ XYZ_TO_SRGB.T
     srgb = np.clip(srgb, 0, 1)
