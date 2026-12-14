@@ -10,6 +10,11 @@
 # 含本机绝对路径与会话记录，不该出现在公开仓库里。
 .workbuddy/
 
+# ---------- 本机构建产物 ----------
+# tools/camimg-rawhelper/build-mac.sh 在这里编译带 cfa 命令的 RAW helper；
+# 二进制可由源码 + 固定 LibRaw 快照重建，不进仓库。
+build/
+
 # ---------- 发布产物 ----------
 # APK 单个 135 MB，超过 GitHub 单文件 100 MB 上限；发布走 GitHub Releases
 # 或本地 dist/（`dist/` 仍在磁盘上，只是不跟踪）。
